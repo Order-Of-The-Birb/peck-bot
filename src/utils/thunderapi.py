@@ -37,7 +37,7 @@ async def news_ws() -> AsyncGenerator[NewsModel, NoReturn]:
 
 class replay:
 	@staticmethod
-	async def get(replay_id:str|int) -> Replay.ReplayModel:
+	async def get(replay_id:str|int) -> Replay.ReplayModel: # TODO: Fix syntax errors regarding rename
 		if isinstance(replay_id, str):
 			replay_id = int(replay_id, 16)
 		data = await _get_json(f"/v1/replay/{replay_id:016X}")

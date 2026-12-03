@@ -13,6 +13,7 @@ import utils.time as timeUtil
 
 
 class SQBCog(commands.GroupCog, group_name = "sqb"):
+	analyzed_replays: set[int]
 	posting_task: asyncio.Task
 	def __init__(self):
 		self.asked_users = {}
@@ -31,6 +32,7 @@ class SQBCog(commands.GroupCog, group_name = "sqb"):
 		)
 		self.logger = logging.getLogger(__name__)
 		self.logger.debug(f"{self.__class__.__name__} initialized")
+		self.analyzed_replays = set()
 
 	async def interaction_check(self, interaction: ext.Interaction):
 		if isinstance(interaction.channel, discord.DMChannel):
@@ -145,12 +147,12 @@ class SQBCog(commands.GroupCog, group_name = "sqb"):
 		else:
 			await interaction.edit_original_response(content = f"Next BR:\n# {bracket.bracket.br:.1f}\nBracket starts {timeUtil.discord_timestamp(bracket.bracket.start, timeUtil.timestampTypes.RELATIVE)} and ends {timeUtil.discord_timestamp(bracket.bracket.end, timeUtil.timestampTypes.RELATIVE)}")
 
-	@discord.app_commands.command(name = "analyze")
+	@discord.app_commands.command(name = "analyze")	
 	@Client.guild_only()
 	async def analyze_replay(self, interaction: ext.Interaction, session_id: str):
 		await interaction.response.defer(thinking = True)
 
-		replay_data = await ThunderAPI.replay(session_id)
+		replay_data = await ThunderAPI.replay.get(session_id)
 		enemy_team = None
 		friendly_team = None
 		squadron_data = await ThunderAPI.clan.get(interaction.extras["config"].squadron)
@@ -180,7 +182,6 @@ class SQBCog(commands.GroupCog, group_name = "sqb"):
 			if data.stats.teamKills == 0:
 				continue
 			teamkills[user] = data.stats.teamKills
-
 
 		pass # TODO: Implement SQB replay analyzing
 	#endregion
