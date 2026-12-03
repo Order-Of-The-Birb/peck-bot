@@ -50,7 +50,7 @@ async def start():
 		if _session is not None and not _session.closed:
 			return
 		_closing = False
-		_session = ClientSession(headers={"User-Agent": "PECK-bot/1.0"}, cookie_jar=DummyCookieJar())
+		_session = ClientSession(headers = {"User-Agent": "PECK-bot/1.0"}, cookie_jar = DummyCookieJar())
 
 async def close():
 	"""Prepares the NetworkManager library for shutdown"""

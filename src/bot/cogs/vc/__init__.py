@@ -30,7 +30,7 @@ class SquadVC:
 		if channel.id not in self.channels:
 			return False
 		try:
-			await channel.delete(reason=reason)
+			await channel.delete(reason = reason)
 			self.channels.pop(channel.id, None)
 			return True
 		except (discord.Forbidden, discord.HTTPException, discord.NotFound):
@@ -46,9 +46,9 @@ class SquadVC:
 			elif (datetime.now(UTC) - last_seen) < vc_check_frequency*2:
 				await self.remove(ch)
 
-vc_check_frequency = timedelta(minutes=30)
+vc_check_frequency = timedelta(minutes = 30)
 SQUADVC_RE = re.compile(r"squad (\d+)", re.IGNORECASE)
-class VcCog(commands.GroupCog, group_name="squad"):
+class VcCog(commands.GroupCog, group_name = "squad"):
 	voice_channels: dict[int, SquadVC]
 	check_task: asyncio.Task
 	def __init__(self):
@@ -56,26 +56,26 @@ class VcCog(commands.GroupCog, group_name="squad"):
 		self.logger.debug(f"{self.__class__.__name__} initialized")
 		self.voice_channels = {}
 
-	@discord.app_commands.command(name="create")
+	@discord.app_commands.command(name = "create")
 	@Client.guild_only()
-	@discord.app_commands.choices(size=[
-		discord.app_commands.Choice(name="4 users", value=4),
-		discord.app_commands.Choice(name="8 users", value=8),
-		discord.app_commands.Choice(name="10 users", value=10),
-		discord.app_commands.Choice(name="No limit", value=-1)
+	@discord.app_commands.choices(size = [
+		discord.app_commands.Choice(name = "4 users", value = 4),
+		discord.app_commands.Choice(name = "8 users", value = 8),
+		discord.app_commands.Choice(name = "10 users", value = 10),
+		discord.app_commands.Choice(name = "No limit", value = -1)
 	])
 	@discord.app_commands.checks.cooldown(1, 30*60)
 	async def create_vc(self, interaction:ext.Interaction, size:int, private:bool = False):
 		"""Creates a new squad VC with a set size (4,8 or 10). Will not create one if you already have one active."""
-		await interaction.response.defer(thinking=True)
-		config = await Config.get(interaction)
+		await interaction.response.defer(thinking = True)
+		config = await Config.GuildConfig.from_id(interaction)
 		if config is None:
-			await interaction.edit_original_response(content="This server is not yet configured.")
+			await interaction.edit_original_response(content = "This server is not yet configured.")
 			return
 
 		category = config.get(Config.Categories.SQUAD_VC)
 		if category is None:
-			await interaction.edit_original_response(content="This server is not configured for this.")
+			await interaction.edit_original_response(content = "This server is not configured for this.")
 			return
 
 		squad_voice_channels = [
@@ -83,7 +83,7 @@ class VcCog(commands.GroupCog, group_name="squad"):
 			for i in category.voice_channels
 			if SQUADVC_RE.fullmatch(i.name) is not None
 		]
-		squad_voice_channels.sort(key=lambda x: int(x.name.split(" ")[-1]))
+		squad_voice_channels.sort(key = lambda x: int(x.name.split(" ")[-1]))
 		squad_numbers = [int(i.name.split()[-1]) for i in squad_voice_channels]
 
 		pos = squad_voice_channels[-1].position+1
@@ -96,18 +96,18 @@ class VcCog(commands.GroupCog, group_name="squad"):
 			break
 
 		new_ch = await interaction.guild.create_voice_channel(
-			name=f"Squad {lowest}",
-			reason=f"Command, ran by {interaction.user.name}({interaction.user.id})",
-			position=pos,
-			user_limit=size,
-			category=category
+			name = f"Squad {lowest}",
+			reason = f"Command, ran by {interaction.user.name}({interaction.user.id})",
+			position = pos,
+			user_limit = size,
+			category = category
 		)
 		self.voice_channels.setdefault(interaction.guild_id, SquadVC())
 		await self.voice_channels[interaction.guild_id].add(new_ch)
-		await interaction.edit_original_response(content=f"Channel created, {new_ch.mention}")
+		await interaction.edit_original_response(content = f"Channel created, {new_ch.mention}")
 
 	#region Tasks
-	@tasks.loop(seconds=vc_check_frequency.total_seconds())
+	@tasks.loop(seconds = vc_check_frequency.total_seconds())
 	async def channels_check(self):
 		await Client.BOT.wait_until_ready()
 		async for guild in Config.guilds():

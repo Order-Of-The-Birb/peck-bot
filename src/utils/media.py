@@ -42,18 +42,18 @@ async def convertImageToGif(guild: discord.Guild, image:discord.Attachment, name
 						"-i", input_path,
 						"-filter_complex",
 						(
-							"[0:v]format=rgba,split[a][b];"
-							"[a]palettegen=max_colors=256[p];"
-							"[b][p]paletteuse=dither=sierra2_4a"
+							"[0:v]format = rgba,split[a][b];"
+							"[a]palettegen = max_colors = 256[p];"
+							"[b][p]paletteuse = dither = sierra2_4a"
 						),
 						"-loop", "0",
 						"-y",
 						output_path,
 					],
-					check=True,
-					capture_output=True,
-					text=True,
-					timeout=60,
+					check = True,
+					capture_output = True,
+					text = True,
+					timeout = 60,
 				)
 			except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
 				logger.error(f"ffmpeg failed to convert {image.filename}: {e.stderr or e}")
@@ -73,7 +73,7 @@ async def convertImageToGif(guild: discord.Guild, image:discord.Attachment, name
 		filename = f"PECK_bot_converted_{name_appendix}.gif"
 	else:
 		filename = "PECK_bot_converted.gif"
-	return discord.File(gif_data, filename=filename)
+	return discord.File(gif_data, filename = filename)
 # region Media Downloaders
 async def medalDownload(guild: discord.Guild, share_url:str) -> discord.File:
 	URL_REGEX = re.compile(r"https://medal.tv/games/.+/clips/.+")
@@ -104,12 +104,12 @@ async def medalDownload(guild: discord.Guild, share_url:str) -> discord.File:
 					"ffprobe",
 					"-v", "error",
 					"-select_streams", "v:0",
-					"-show_entries", "format=duration",
+					"-show_entries", "format = duration",
 					"-of", "json",
 					input_path
 				],
-				capture_output=True,
-				text=True
+				capture_output = True,
+				text = True
 			)
 
 			duration = float(loads(probe.stdout)["format"]["duration"])
@@ -133,7 +133,7 @@ async def medalDownload(guild: discord.Guild, share_url:str) -> discord.File:
 					"-b:a", str(audio_bitrate),
 					output_path
 				],
-				check=True
+				check = True
 			)
-			return discord.File(output_path, filename=f"{title}.mp4")
+			return discord.File(output_path, filename = f"{title}.mp4")
 # endregion

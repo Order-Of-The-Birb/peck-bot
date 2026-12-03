@@ -8,12 +8,12 @@ import bot.client
 
 sqb_brackets = (
 	(
-		time(hour=1, minute=0),
-		time(hour=7, minute=0)
+		time(hour = 1, minute = 0),
+		time(hour = 7, minute = 0)
 	),
 	(
-		time(hour=14, minute=0),
-		time(hour=22, minute=0)
+		time(hour = 14, minute = 0),
+		time(hour = 22, minute = 0)
 	)
 )
 
@@ -46,10 +46,10 @@ def discord_timestamp(timestamp:int|datetime, type:timestampTypes) -> str:
 class GenericTimeout:
 	cleanupTask:tasks.Loop
 	expiry:timedelta
-	def __init__(self, timeout_after:int=3, expires_after:timedelta = timedelta(minutes=5)):
+	def __init__(self, timeout_after:int = 3, expires_after:timedelta = timedelta(minutes = 5)):
 		self.timeoutCount:int = timeout_after
 		self.cooldowns:dict[int, list[datetime]] = {}
-		self.expiry	= expires_after
+		self.expiry = expires_after
 
 		self.cleanupTask = self.cleanup
 	def isTimedOut(self, user_id:int) -> bool:
@@ -73,7 +73,7 @@ class GenericTimeout:
 
 		return expire_time
 	# region Integrated Loop
-	@tasks.loop(minutes=1)
+	@tasks.loop(minutes = 1)
 	async def cleanup(self):
 		rn = datetime.now(UTC)
 		for user, entries in list(self.cooldowns.items()):

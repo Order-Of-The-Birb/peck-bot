@@ -15,19 +15,15 @@ from utils.models.thunderapi.clan import (
 	CurrentSQBBracket,
 	SQBTimeBracket,
 )
-from utils.models.thunderapi.generic import NewsModel, ReplayModel
+from utils.models.thunderapi.generic import NewsModel, Replay
 from utils.models.thunderapi.market import ItemModel, OrderHistoryModel, OrdersModel
+from utils.models.thunderapi.units import LocalizationModel
 from utils.models.thunderapi.user import GetModel, TerseModel
 
 _logger = getLogger(__name__)
 
 _api_url: str = getenv("thunderapi_url", "http://127.0.0.1:8008/")
 
-async def replay(replay_id:str|int) -> ReplayModel:
-	if isinstance(replay_id, str):
-		replay_id = int(replay_id, 16)
-	data = await _get_json(f"/v1/replay/{replay_id:016X}")
-	return ReplayModel.model_validate(data)
 
 async def news_ws() -> AsyncGenerator[NewsModel, NoReturn]:
 	while True:
@@ -38,6 +34,26 @@ async def news_ws() -> AsyncGenerator[NewsModel, NoReturn]:
 		except Exception:
 			_logger.exception("An exception occured during news websocket runtime")
 			await sleep(3)
+
+class replay:
+	@staticmethod
+	async def get(replay_id:str|int) -> Replay.ReplayModel:
+		if isinstance(replay_id, str):
+			replay_id = int(replay_id, 16)
+		data = await _get_json(f"/v1/replay/{replay_id:016X}")
+		return Replay.ReplayModel.model_validate(data)
+	@staticmethod
+	async def meta(replay_id:str|int) -> Replay.MatchModel:
+		if isinstance(replay_id, str):
+			replay_id = int(replay_id, 16)
+		data = await _get_json(f"/v1/replay/{replay_id:016X}/meta")
+		return Replay.MatchModel.model_validate(data)
+	@staticmethod
+	async def results(replay_id:str|int) -> Replay.ResultsModel:
+		if isinstance(replay_id, str):
+			replay_id = int(replay_id, 16)
+		data = await _get_json(f"/v1/replay/{replay_id:016X}/teams")
+		return Replay.ResultsModel.model_validate(data)
 
 class user:
 	@staticmethod
@@ -51,17 +67,17 @@ class user:
 		return data
 	@staticmethod
 	async def terse(*userids:int) -> dict[str, TerseModel]:
-		data = await _get_json(f"/v1/users/terse?{"&".join(f"id={i}" for i in userids)}")
+		data = await _get_json(f"/v1/users/terse?{"&".join(f"id = {i}" for i in userids)}")
 		for k, v in dict(data).items():
 			data[k] = TerseModel.model_validate(v)
 		return data
 class clan:
 	@staticmethod
 	async def search(src: str, page: int = 0) -> list[ClanSearchModel]:
-		return tuple([ClanSearchModel.model_validate(i) for i in await _get_json(f"/v1/clans/search?clanName={src}&clanTag={src}&page={page}")])
+		return tuple([ClanSearchModel.model_validate(i) for i in await _get_json(f"/v1/clans/search?clanName = {src}&clanTag = {src}&page = {page}")])
 	@staticmethod
 	async def clanLeaderboard(limit:int = 20, page: int = 0) -> list[ClanLeaderboardModel]:
-		return tuple([ClanLeaderboardModel.model_validate(i) for i in await _get_json(f"/v1/clans/leaderboard?limit={limit}&page={page}")])
+		return tuple([ClanLeaderboardModel.model_validate(i) for i in await _get_json(f"/v1/clans/leaderboard?limit = {limit}&page = {page}")])
 	@staticmethod
 	async def leaderboardPos(clan:int) -> ClanLeaderboardModel:
 		return ClanLeaderboardModel.model_validate(await _get_json(f"/v1/clans/leaderboard/{clan}"))
@@ -83,7 +99,7 @@ class market:
 		return ItemModel.model_validate(await _get_json(f"/v1/market/{item_hash}"))
 	@staticmethod
 	async def src(name: str | None = None) -> tuple[ItemModel]:
-		return tuple([ItemModel.model_validate(i) for i in await _get_json(f"/v1/market/search{f"?name={name}" if name is not None else ""}")])
+		return tuple([ItemModel.model_validate(i) for i in await _get_json(f"/v1/market/search{f"?name = {name}" if name is not None else ""}")])
 	@staticmethod
 	async def orders(item_hash: str) -> OrdersModel:
 		return OrdersModel.model_validate(await _get_json(f"/v1/market/{item_hash}/orders"))
@@ -92,8 +108,8 @@ class market:
 		return OrderHistoryModel.model_validate(await _get_json(f"/v1/market/{item_hash}/history"))
 class units:
 	@staticmethod
-	async def get_loc(vehicle: str) -> ...:
-		return ....model_validate(await _get_json(f"/v1/units/{vehicle}/localization"))
+	async def get_loc(vehicle: str) -> LocalizationModel:
+		return LocalizationModel.model_validate(await _get_json(f"/v1/units/{vehicle}/localization"))
 
 #region Helpers
 async def _get_json(path: str, **kwargs) -> Any:

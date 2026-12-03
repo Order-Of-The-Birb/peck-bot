@@ -15,7 +15,7 @@ def process_memory(pid: int | None = None) -> dict[str, int | None]:
 		result["pss"] = getattr(full, "pss", None)
 	except (psutil.AccessDenied, psutil.NoSuchProcess, NotImplementedError):
 		pass
-	for child in process.children(recursive=True):
+	for child in process.children(recursive = True):
 		try:
 			result["children_rss"] += child.memory_info().rss
 			result["children"] += 1

@@ -1,7 +1,7 @@
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
-from enum import Enum, StrEnum
+from enum import Enum, auto
 from json import loads as load_json
 from os import getenv
 from random import choice
@@ -19,27 +19,28 @@ from paths import GUILDS
 
 _MANAGEMENT_URL: str = getenv("management_api_url", "http://127.0.0.1:8000/").strip().removesuffix("/")
 
-class Channels(StrEnum):
-	ANNOUNCEMENTS = "ANNOUNCEMENTS"
-	AUDIT_LOG = "AUDIT_LOG"
-	LOGS = "LOGS"
-	SCORE = "SCORE"
-	SQB = "SQB"
-	PROPAGANDA = "PROPAGANDA"
-	WTNEWS = "WTNEWS"
-	CLIPS = "CLIPS"
-class Roles(StrEnum):
-	MEMBER = "MEMBER"
-	EX_MEMBER = "EX_MEMBER"
-	PING = "PING"
-	OLD_TIMER = "OLD_TIMER"
-	MAJOR_NEWS = "MAJOR_NEWS"
-	EVENT_NEWS = "EVENT_NEWS"
-	APPLICANT = "APPLICANT"
-	COMMON = "COMMON"
-class Categories(StrEnum):
-	SQUAD_VC = "SQUAD_VC"
+class Channels(Enum):
+	ANNOUNCEMENTS = auto()
+	AUDIT_LOG = auto()
+	LOGS = auto()
+	SCORE = auto()
+	SQB = auto()
+	PROPAGANDA = auto()
+	WTNEWS = auto()
+	CLIPS = auto()
+class Roles(Enum):
+	MEMBER = auto()
+	EX_MEMBER = auto()
+	PING = auto()
+	OLD_TIMER = auto()
+	MAJOR_NEWS = auto()
+	EVENT_NEWS = auto()
+	APPLICANT = auto()
+	COMMON = auto()
+class Categories(Enum):
+	SQUAD_VC = auto()
 
+__CACHE: dict[int, GuildConfig] = {}
 class GuildConfig:
 	class _Management:
 		squadron_id: int
@@ -50,27 +51,27 @@ class GuildConfig:
 				return None
 
 			self = cls()
-			self.squadron_id=squadron_id
+			self.squadron_id = squadron_id
 			return self
 
-		@dataclass(slots=True, frozen=True)
+		@dataclass(slots = True, frozen = True)
 		class Entry:
 			class ContextModels:
-				@dataclass(slots=True)
+				@dataclass(slots = True)
 				class AbsenceOnce:
 					id: int
 					from_: date
 					to: date
 					type: Literal["onceAbsence"] = "onceAbsence"
 
-				@dataclass(slots=True)
+				@dataclass(slots = True)
 				class AbsenceRecurring:
 					id: int
 					weekdays: list[int] | None = None
 					monthDay: int | None = None
 					type: Literal["recurringAbsence"] = "recurringAbsence"
 
-				@dataclass(slots=True)
+				@dataclass(slots = True)
 				class Miscellaneous:
 					id: int
 					comment: str
@@ -107,20 +108,20 @@ class GuildConfig:
 					match item.get("type"):
 						case "recurringAbsence":
 							parsed.append(self.ContextModels.AbsenceRecurring(
-								id=item["id"],
-								weekdays=item.get("weekdays"),
-								monthDay=item.get("monthDay")
+								id = item["id"],
+								weekdays = item.get("weekdays"),
+								monthDay = item.get("monthDay")
 							))
 						case "onceAbsence":
 							parsed.append(self.ContextModels.AbsenceOnce(
-								id=item["id"],
-								from_=datetime.strptime(item["from"], "%Y-%m-%d"),
-								to=datetime.strptime(item["from"], "%Y-%m-%d")
+								id = item["id"],
+								from_ = datetime.strptime(item["from"], "%Y-%m-%d"),
+								to = datetime.strptime(item["from"], "%Y-%m-%d")
 							))
 						case "misc":
 							parsed.append(self.ContextModels.Miscellaneous(
-								id=item["id"],
-								comment=item["comment"]
+								id = item["id"],
+								comment = item["comment"]
 							))
 						case _:
 							raise RuntimeError(f"Invalid type {item.get("type")} given")
@@ -144,7 +145,7 @@ class GuildConfig:
 				users = []
 				try:
 					while True:
-						async with Network.get(f"{_MANAGEMENT_URL}/api/v1/users?search={user}&page={i}") as r:
+						async with Network.get(f"{_MANAGEMENT_URL}/api/v1/users?search = {user}&page = {i}") as r:
 							r.raise_for_status()
 							data = (await r.json())["data"]
 						if data == []:
@@ -206,7 +207,7 @@ class GuildConfig:
 			if status is not None:
 				queries["status"] = status.value
 
-			link = f"{_MANAGEMENT_URL}/api/v1/users?{"&".join(f"{k}={quote_plus(str(v))}" for k, v in queries.items())}"
+			link = f"{_MANAGEMENT_URL}/api/v1/users?{"&".join(f"{k} = {quote_plus(str(v))}" for k, v in queries.items())}"
 
 			async with Network.get(link) as r:
 				data = (await r.json())["data"]
@@ -237,9 +238,13 @@ class GuildConfig:
 		self.__MANAGEMENT = management
 
 	@classmethod
-	async def from_id(cls, guild_id: int | None) -> "GuildConfig | None":
+	async def from_id(cls, guild_id: int | ext.Interaction | None) -> "GuildConfig | None":
 		if guild_id is None:
 			return None
+		if isinstance(guild_id, ext.Interaction):
+			guild_id = guild_id.guild_id
+		if guild_id in __CACHE:
+			return __CACHE[guild_id]
 
 		path = GUILDS / f"{guild_id}.json"
 		if not path.exists():
@@ -250,14 +255,25 @@ class GuildConfig:
 
 		config:dict[str, dict] = load_json(path.read_text())
 
+		__CACHE[guild_id] = config
 		return cls(
-			id=guild_id,
-			channels= config.get("channels", {}),
-			roles= config.get("roles", {}),
-			categories= config.get("categories", {}),
-			squadron_id= config.get("squadron"),
-			management=await cls._Management.login(config.get("squadron"))
+			id = guild_id,
+			channels = config.get("channels", {}),
+			roles = config.get("roles", {}),
+			categories = config.get("categories", {}),
+			squadron_id = config.get("squadron"),
+			management = await cls._Management.login(config.get("squadron"))
 		)
+
+	@staticmethod
+	async def guilds() -> AsyncIterator[GuildConfig]:
+		for path in GUILDS.iterdir():
+			if path.name in ["example.json",".gitignore"]:
+				continue
+			config = await GuildConfig.from_id(int(path.name.removesuffix(".json")))
+			if config is None:
+				continue
+			yield config
 
 	@overload
 	def get(self, value: Literal[Roles.COMMON]) -> tuple[discord.Role, ...]: ...
@@ -322,9 +338,9 @@ class GuildConfig:
 		for tag in required:
 			if tag not in available_tags:
 				ch.create_tag(
-					name=tag,
-					moderated=True,
-					reason="Missing News channel tag"
+					name = tag,
+					moderated = True,
+					reason = "Missing News channel tag"
 				)
 
 	async def random_propaganda(self):
@@ -333,9 +349,9 @@ class GuildConfig:
 			raise ext.MissingConfigError("Propaganda channel not set up")
 
 		attachments = []
-		async for msg in channel.history(limit=None):
+		async for msg in channel.history(limit = None):
 			if not msg.attachments:
-				await msg.delete(reason="No propaganda attachment given")
+				await msg.delete(reason = "No propaganda attachment given")
 			else:
 				attachments.extend(msg.attachments)
 		if attachments:
@@ -343,26 +359,10 @@ class GuildConfig:
 		return None
 
 	async def setup(self, channel: Channels):
-		pass # TODO: Implement
-
-__CACHE: dict[int, GuildConfig] = {}
-
-async def get(guild_id: int | ext.Interaction) -> GuildConfig | None:
-	if isinstance(guild_id, ext.Interaction):
-		guild_id = guild_id.guild_id
-	if guild_id in __CACHE:
-		return __CACHE[guild_id]
-	config = await GuildConfig.from_id(guild_id)
-	if config is None:
-		return
-	__CACHE[guild_id] = config
-	return config
-
-async def guilds() -> AsyncIterator[GuildConfig]:
-	for path in GUILDS.iterdir():
-		if path.name in ["example.json",".gitignore"]:
-			continue
-		config = await GuildConfig.from_id(int(path.name.removesuffix(".json")))
-		if config is None:
-			continue
-		yield config
+		# TODO: Implement
+		if channel in [Channels.ANNOUNCEMENTS, Channels.AUDIT_LOG, Channels.LOGS, Channels.SCORE, Channels.PROPAGANDA]:
+			pass
+		elif channel in [Channels.WTNEWS, Channels.CLIPS]:
+			pass
+		else:
+			return NotImplemented

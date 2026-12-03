@@ -18,7 +18,7 @@ from bot.cogs import EXTENSIONS
 _logger = logging.getLogger(__name__)
 
 BOT: '_Bot' = globals().get("BOT")
-PECK_SERVER_ICON = "https://cdn.discordapp.com/icons/917850361019125820/325129a273dac84e31f9aa5de51f1936.png?size=128"
+PECK_SERVER_ICON = "https://cdn.discordapp.com/icons/917850361019125820/325129a273dac84e31f9aa5de51f1936.png?size = 128"
 _LOCAL_ROOTS = {"bot", "utils", "paths"}
 
 class _Bot(commands.Bot):
@@ -36,9 +36,9 @@ class _Bot(commands.Bot):
 				msg = f"This server is not configured for this action: {error}"
 
 			if not interaction.response.is_done():
-				await interaction.response.send_message(msg, ephemeral=True)
+				await interaction.response.send_message(msg, ephemeral = True)
 			else:
-				await interaction.edit_original_response(content=msg)
+				await interaction.edit_original_response(content = msg)
 
 			raise error from error  # still log real bugs
 
@@ -50,7 +50,7 @@ class _Bot(commands.Bot):
 		intents.presences = False
 		intents.typing = False
 
-		super().__init__(*args, tree_cls=_Bot._Tree, intents=intents, **kwargs)
+		super().__init__(*args, tree_cls = _Bot._Tree, intents = intents, **kwargs)
 
 	@staticmethod
 	def local_deps(module: ModuleType) -> set[str]:
@@ -119,7 +119,7 @@ class _Bot(commands.Bot):
 #region Decorators
 def guild_config():
 	async def predicate(interaction: discord.Interaction) -> bool:
-		config = await Config.get(interaction.guild_id)
+		config = await Config.GuildConfig.from_id(interaction.guild_id)
 		if config is None:
 			return True
 		interaction.extras["config"] = config
@@ -127,7 +127,7 @@ def guild_config():
 	return discord.app_commands.check(predicate)
 def guild_only():
 	async def predicate(interaction: discord.Interaction) -> bool:
-		config = await Config.get(interaction.guild_id)
+		config = await Config.GuildConfig.from_id(interaction.guild_id)
 		if config is None:
 			raise ext.NoConfigError()
 		interaction.extras["config"] = config
@@ -152,7 +152,7 @@ def members_only():
 	async def predicate(interaction: discord.Interaction) -> bool:
 		if interaction.guild_id is None:
 			return False
-		config = await Config.get(interaction.guild_id)
+		config = await Config.GuildConfig.from_id(interaction.guild_id)
 		if config is None:
 			return False
 		member_role = config.get(Config.Roles.MEMBER)
@@ -169,26 +169,26 @@ class genericButtons(discord.ui.View):
 			interaction: ext.Interaction,
 			**kwargs
 		) -> bool|None: ...
-	def __init__(self, *, acceptFunc:_callbackProtocol, denyFunc:_callbackProtocol|None=None, timeout:int|None = 180, acceptLabel:str = "Yes", denyLabel:str="No", deny:bool=True, removeButtonsAfter:bool=False, requiredPerms:discord.Permissions|None=None, **kwargs):
+	def __init__(self, *, acceptFunc:_callbackProtocol, denyFunc:_callbackProtocol|None = None, timeout:int|None = 180, acceptLabel:str = "Yes", denyLabel:str = "No", deny:bool = True, removeButtonsAfter:bool = False, requiredPerms:discord.Permissions|None = None, **kwargs):
 		if deny and denyFunc is None:
-			raise ValueError("deny=True requires denyFunc to be provided")
+			raise ValueError("deny = True requires denyFunc to be provided")
 		self.requiredPerms = requiredPerms
-		super().__init__(timeout=timeout)
+		super().__init__(timeout = timeout)
 		yes = discord.ui.Button(
-			label=acceptLabel,
-			style=discord.ButtonStyle.green,
-			custom_id="accept"
+			label = acceptLabel,
+			style = discord.ButtonStyle.green,
+			custom_id = "accept"
 		)
 		no = discord.ui.Button(
-			label=denyLabel,
-			style=discord.ButtonStyle.red,
-			custom_id="deny"
+			label = denyLabel,
+			style = discord.ButtonStyle.red,
+			custom_id = "deny"
 		)
 		async def yes_callback(interaction: ext.Interaction):
-			await interaction.response.edit_message(view=self)
+			await interaction.response.edit_message(view = self)
 			if self.requiredPerms is not None and not all(getattr(interaction.user.guild_permissions, p[0], False) for p in self.requiredPerms if p[1]):
 				_logger.warning(f"Accept attempt by: {interaction.user.name} ({interaction.user.id})")
-				await interaction.followup.send("You do not have the required permission to use this!", ephemeral=True)
+				await interaction.followup.send("You do not have the required permission to use this!", ephemeral = True)
 				return
 			result = await acceptFunc(interaction, **kwargs)
 			if result:
@@ -198,14 +198,14 @@ class genericButtons(discord.ui.View):
 				self.stop()
 				if removeButtonsAfter:
 					try:
-						await interaction.edit_original_response(view=None)
+						await interaction.edit_original_response(view = None)
 					except discord.NotFound:
 						pass # The callback may already have deleted the message.
 		async def no_callback(interaction: ext.Interaction):
-			await interaction.response.edit_message(view=self)
+			await interaction.response.edit_message(view = self)
 			if self.requiredPerms is not None and not all(getattr(interaction.user.guild_permissions, p[0], False) for p in self.requiredPerms if p[1]):
 				_logger.warning(f"Deny attempt by: {interaction.user.name} ({interaction.user.id})")
-				await interaction.followup.send("You do not have the required permission to use this!", ephemeral=True)
+				await interaction.followup.send("You do not have the required permission to use this!", ephemeral = True)
 				return
 			result = await denyFunc(interaction, **kwargs)
 			if result:
@@ -214,7 +214,7 @@ class genericButtons(discord.ui.View):
 				self.stop()
 				if removeButtonsAfter:
 					try:
-						await interaction.edit_original_response(view=None)
+						await interaction.edit_original_response(view = None)
 					except discord.NotFound:
 						pass # The callback may already have deleted the message.
 		yes.callback = yes_callback
@@ -225,5 +225,5 @@ class genericButtons(discord.ui.View):
 
 async def setup(token: str):
 	global BOT
-	BOT = _Bot(command_prefix='.pt ')
+	BOT = _Bot(command_prefix = '.pt ')
 	await BOT.start(token)

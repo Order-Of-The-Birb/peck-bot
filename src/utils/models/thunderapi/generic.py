@@ -28,7 +28,7 @@ class NewsModel(BaseModel):
 	created:datetime # Article Creation Time
 	importance:ImportanceLevel
 
-class ReplayModel(BaseModel):
+class Replay:
 	class MatchModel(BaseModel):
 		version: int
 		map: str
@@ -60,8 +60,8 @@ class ReplayModel(BaseModel):
 					rank: int
 					battlerating: float
 				vehicles: dict[str, VehicleModel] = Field(
-					description="Vehicles in the lineup of the player. Key is the internal name of the vehicle, such as `germ_leopard_2pl`",
-					examples=[
+					description = "Vehicles in the lineup of the player. Key is the internal name of the vehicle, such as `germ_leopard_2pl`",
+					examples = [
 					{
 						"ef_2000_block_10": {
 							"rank": 9,
@@ -79,18 +79,18 @@ class ReplayModel(BaseModel):
 						}
 					}]
 				)
-				maxBr: float = Field(description="Maximum battle rating of the user's lineup", examples=[6.7, 8.0, 9.7])
-			clanTag: str | None = Field(default=None, description="Clan tag of the user, if applicable. Includes border", examples=["┾PECK┿", ""])
+				maxBr: float = Field(description = "Maximum battle rating of the user's lineup", examples = [6.7, 8.0, 9.7])
+			clanTag: str | None = Field(default = None, description = "Clan tag of the user, if applicable. Includes border", examples = ["┾PECK┿", ""])
 			userId: int
-			autosquad: bool = Field(description="Whether the user was assigned into a squad automatically")
-			squadId: int = Field(description="Squad ID of the user. Number is still generated if not in a squad. Looks like 4000+ are players playing alone", examples=[1001, 1002, 1000, 4096, 4097, 4098])
+			autosquad: bool = Field(description = "Whether the user was assigned into a squad automatically")
+			squadId: int = Field(description = "Squad ID of the user. Number is still generated if not in a squad. Looks like 4000+ are players playing alone", examples = [1001, 1002, 1000, 4096, 4097, 4098])
 			stats: StatsModel
 			lineup: LineupModel
 
 		team1: dict[str, UserModel]
 		team2: dict[str, UserModel]
-
-	status: Literal["OK"]
-	matchId: int
-	match: MatchModel
-	results: ResultsModel
+	class ReplayModel(BaseModel):
+		status: Literal["OK"]
+		matchId: int
+		match: Replay.MatchModel
+		results: Replay.ResultsModel

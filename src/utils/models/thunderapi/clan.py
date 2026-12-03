@@ -24,10 +24,10 @@ class ApplicantModel(BaseModel):
 		offset: float
 		country: str
 		city: str
-	geo:GeolocationDataModel = Field(default=None)
+	geo:GeolocationDataModel = Field(default = None)
 
 class ClanModel(BaseModel):
-	model_config = ConfigDict(extra="allow")
+	model_config = ConfigDict(extra = "allow")
 
 	pos: int | None = None
 	id: int | None = None
@@ -44,7 +44,7 @@ class ClanModel(BaseModel):
 	status: str | None = None
 	tag: str | None = None
 	members: list[MemberModel] | None = None
-	applicants: list[ApplicantModel] | None = Field(default=None, exclude_if=lambda x: x is None)
+	applicants: list[ApplicantModel] | None = Field(default = None, exclude_if = lambda x: x is None)
 
 class ClanSearchModel(BaseModel):
 	id: int

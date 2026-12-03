@@ -45,27 +45,27 @@ class News:
 		self.importance = item.importance
 	def buildEmbed(self) -> Embed:
 		embed = Embed(
-			title=self.title,
-			description=self.anons,
-			color=0xFF0000,
-			url=self.link
+			title = self.title,
+			description = self.anons,
+			color = 0xFF0000,
+			url = self.link
 		)
-		embed.set_author(name="War Thunder News")
+		embed.set_author(name = "War Thunder News")
 		embed.add_field(
-			name="",
-			value="",
-			inline=False
+			name = "",
+			value = "",
+			inline = False
 		)
 		if len(self.tags) > 0:
 			embed.add_field(
-				name="**Tags**",
-				value=", ".join(self.tags),
-				inline=False
+				name = "**Tags**",
+				value = ", ".join(self.tags),
+				inline = False
 			)
-		embed.set_image(url=self.images[0].src)
+		embed.set_image(url = self.images[0].src)
 		embed.set_footer(
-			text=f"News provided by PECK bot • {self.created.strftime("%A, %B %d, %Y")}",
-			icon_url=Client.PECK_SERVER_ICON
+			text = f"News provided by PECK bot • {self.created.strftime("%A, %B %d, %Y")}",
+			icon_url = Client.PECK_SERVER_ICON
 		)
 		return embed
 
@@ -76,4 +76,4 @@ async def runtime() -> Coroutine[Any, Any, NoReturn]:
 
 def setup():
 	global _runtime
-	_runtime = Client.BOT.loop.create_task(runtime, name="NewsAPI")
+	_runtime = Client.BOT.loop.create_task(runtime, name = "NewsAPI")

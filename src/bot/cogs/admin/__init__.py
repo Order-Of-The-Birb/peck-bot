@@ -23,26 +23,26 @@ class AdminCog(commands.Cog):
 
 	@discord.app_commands.command()
 	@Client.guild_only()
-	@discord.app_commands.default_permissions(manage_messages=True)
-	@discord.app_commands.checks.has_permissions(manage_messages=True)
-	@discord.app_commands.describe(count="The amount of messages to purge")
+	@discord.app_commands.default_permissions(manage_messages = True)
+	@discord.app_commands.checks.has_permissions(manage_messages = True)
+	@discord.app_commands.describe(count = "The amount of messages to purge")
 	async def purge(self, interaction:ext.Interaction, count:int):
 		if count < 1:
-			await interaction.response.send_message(content="Count too low.", ephemeral=True)
+			await interaction.response.send_message(content = "Count too low.", ephemeral = True)
 			return
-		await interaction.response.send_message(f"Purging {count} messages", ephemeral=True)
-		await interaction.channel.purge(limit=count)
-		await interaction.edit_original_response(content="Messages purged.")
+		await interaction.response.send_message(f"Purging {count} messages", ephemeral = True)
+		await interaction.channel.purge(limit = count)
+		await interaction.edit_original_response(content = "Messages purged.")
 
 	@discord.app_commands.command()
 	@Client.guild_only()
 	@Client.owner_only()
-	@discord.app_commands.default_permissions(administrator=True)
+	@discord.app_commands.default_permissions(administrator = True)
 	async def say(self, interaction:ext.Interaction, content:str | None = None, file:discord.Attachment | None = None, respond_to_id:str | None = None, dm_to: discord.User | discord.Member | None = None):
 		"""Says the content as the bot, Only usable as the owner of the bot"""
-		await interaction.response.defer(ephemeral=True)
+		await interaction.response.defer(ephemeral = True)
 		if not (content or file):
-			await interaction.edit_original_response(content="You must provide at least one of `content` or `file`")
+			await interaction.edit_original_response(content = "You must provide at least one of `content` or `file`")
 			return
 		if respond_to_id is not None and "-" in respond_to_id: # copy message ID returns <channelID>-<messageID> when holding shift
 			if dm_to:
@@ -50,53 +50,53 @@ class AdminCog(commands.Cog):
 			else:
 				respond_msg = interaction.channel.get_partial_message(int(respond_to_id))
 			if respond_msg is None:
-				await interaction.edit_original_response(content="Channel ID for message doesn't match the current channel")
+				await interaction.edit_original_response(content = "Channel ID for message doesn't match the current channel")
 				return
 			respond_to_id = respond_msg.id
 		if dm_to is not None:
 			await dm_to.send(
 				content.replace("\\n", "\n"),
-				file=(await file.to_file()) if file else None,
-				reference=interaction.channel.get_partial_message(int(respond_to_id)) if respond_to_id else None
+				file = (await file.to_file()) if file else None,
+				reference = interaction.channel.get_partial_message(int(respond_to_id)) if respond_to_id else None
 			)
 		else:
 			await interaction.channel.send(
-				content=content.replace("\\n", "\n"),
-				file=(await file.to_file()) if file else None,
-				reference=interaction.channel.get_partial_message(int(respond_to_id)) if respond_to_id else None
+				content = content.replace("\\n", "\n"),
+				file = (await file.to_file()) if file else None,
+				reference = interaction.channel.get_partial_message(int(respond_to_id)) if respond_to_id else None
 			)
 		await interaction.delete_original_response()
 
 	@discord.app_commands.command()
 	@Client.guild_only()
-	@discord.app_commands.default_permissions(ban_members=True)
-	@discord.app_commands.checks.has_permissions(ban_members=True)
+	@discord.app_commands.default_permissions(ban_members = True)
+	@discord.app_commands.checks.has_permissions(ban_members = True)
 	@discord.app_commands.choices(
 		delete_messages = [
-			discord.app_commands.Choice(name="None", value=0),
-			discord.app_commands.Choice(name="5m", value=5*60),
-			discord.app_commands.Choice(name="15m", value=15*60),
-			discord.app_commands.Choice(name="30m", value=30*60),
-			discord.app_commands.Choice(name="1h", value=60*60),
-			discord.app_commands.Choice(name="6h", value=6*60*60),
-			discord.app_commands.Choice(name="12h", value=12*60*60),
-			discord.app_commands.Choice(name="1d", value=24*60*60),
-			discord.app_commands.Choice(name="2d", value=2*24*60*60),
-			discord.app_commands.Choice(name="3d", value=3*24*60*60),
-			discord.app_commands.Choice(name="4d", value=4*24*60*60),
-			discord.app_commands.Choice(name="5d", value=5*24*60*60),
-			discord.app_commands.Choice(name="6d", value=6*24*60*60),
-			discord.app_commands.Choice(name="7d", value=7*24*60*60),
+			discord.app_commands.Choice(name = "None", value = 0),
+			discord.app_commands.Choice(name = "5m", value = 5*60),
+			discord.app_commands.Choice(name = "15m", value = 15*60),
+			discord.app_commands.Choice(name = "30m", value = 30*60),
+			discord.app_commands.Choice(name = "1h", value = 60*60),
+			discord.app_commands.Choice(name = "6h", value = 6*60*60),
+			discord.app_commands.Choice(name = "12h", value = 12*60*60),
+			discord.app_commands.Choice(name = "1d", value = 24*60*60),
+			discord.app_commands.Choice(name = "2d", value = 2*24*60*60),
+			discord.app_commands.Choice(name = "3d", value = 3*24*60*60),
+			discord.app_commands.Choice(name = "4d", value = 4*24*60*60),
+			discord.app_commands.Choice(name = "5d", value = 5*24*60*60),
+			discord.app_commands.Choice(name = "6d", value = 6*24*60*60),
+			discord.app_commands.Choice(name = "7d", value = 7*24*60*60),
 		]
 	)
 	async def softban(self, interaction:ext.Interaction, user:discord.Member, reason:str, delete_messages:int):
-		await interaction.response.defer(thinking=True, ephemeral=True)
+		await interaction.response.defer(thinking = True, ephemeral = True)
 		if delete_messages > 24*60*60:
-			await user.ban(delete_message_days=delete_messages//24//60//60, reason=reason)
+			await user.ban(delete_message_days = delete_messages//24//60//60, reason = reason)
 		else:
-			await user.ban(delete_message_seconds=delete_messages, reason=reason)
-		await interaction.guild.unban(user, reason="softban")
-		await interaction.edit_original_response(content="User has been softbanned.")
+			await user.ban(delete_message_seconds = delete_messages, reason = reason)
+		await interaction.guild.unban(user, reason = "softban")
+		await interaction.edit_original_response(content = "User has been softbanned.")
 
 async def setup(bot: Client._Bot):
 	await bot.add_cog(AdminCog())

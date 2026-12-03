@@ -13,7 +13,7 @@ import utils.helper as helperUtil
 import utils.newsAPI as NewsAPI
 import utils.time as timeUtil
 
-sqb_member_last_seen = datetime.now(UTC)-timedelta(minutes=30)
+sqb_member_last_seen = datetime.now(UTC)-timedelta(minutes = 30)
 
 class Listeners(commands.Cog):
 	last_disconnect: datetime | None
@@ -35,11 +35,11 @@ class Listeners(commands.Cog):
 	@commands.Cog.listener()
 	async def on_connect(self):
 		activity = discord.Game("SQB with PECK")
-		await Client.BOT.change_presence(activity=activity,status=discord.Status.do_not_disturb)
+		await Client.BOT.change_presence(activity = activity,status = discord.Status.do_not_disturb)
 		now = datetime.now(UTC)
 		if self.last_disconnect is not None:
 			delta = now - self.last_disconnect
-			if delta > timedelta(minutes=5):
+			if delta > timedelta(minutes = 5):
 				self.logger.warning(f"Bot reconnected after {delta.total_seconds():.1f}s ")
 			else:
 				self.logger.debug(f"Bot reconnected after {delta.total_seconds():.1f}s")
@@ -58,7 +58,7 @@ class Listeners(commands.Cog):
 
 	@commands.Cog.listener()
 	async def on_ready(self):
-		await Client.BOT.change_presence(activity=discord.Game("SQB with PECK"), status=discord.Status.online)
+		await Client.BOT.change_presence(activity = discord.Game("SQB with PECK"), status = discord.Status.online)
 
 	@commands.Cog.listener()
 	async def on_resumed(self):
@@ -67,22 +67,22 @@ class Listeners(commands.Cog):
 	# region Member
 	@commands.Cog.listener()
 	async def on_member_remove(self, member:discord.Member):
-		config = await Config.get(member.guild.id)
+		config = await Config.GuildConfig.from_id(member.guild.id)
 		if config is None:
 			return
 
-		user = await config.management.get(discord_id=member.id)
+		user = await config.management.get(discord_id = member.id)
 		if user:
 			logs_channel = config.get(Config.Channels.LOGS)
 			if logs_channel is None:
 				return
 
-			embed = discord.Embed(title="User left", description="A Squadron member left the server!", color=0xb7a287)
-			embed.add_field(name="Discord name", value=f"{member.name}", inline=False)
-			embed.add_field(name="UID", value=f"{member.id}", inline=False)
-			embed.add_field(name="WT username", value=f"{helperUtil.demarkdownify(user[0].username)}", inline=False)
-			embed.add_field(name="Length of stay", value=f"{member.joined_at.strftime("%Y.%m.%d")}-{datetime.now(UTC).strftime("%Y.%m.%d")}")
-			await logs_channel.send(embed=embed)
+			embed = discord.Embed(title = "User left", description = "A Squadron member left the server!", color = 0xb7a287)
+			embed.add_field(name = "Discord name", value = f"{member.name}", inline = False)
+			embed.add_field(name = "UID", value = f"{member.id}", inline = False)
+			embed.add_field(name = "WT username", value = f"{helperUtil.demarkdownify(user[0].username)}", inline = False)
+			embed.add_field(name = "Length of stay", value = f"{member.joined_at.strftime("%Y.%m.%d")}-{datetime.now(UTC).strftime("%Y.%m.%d")}")
+			await logs_channel.send(embed = embed)
 
 	# endregion
 	# region Reactions
@@ -91,11 +91,11 @@ class Listeners(commands.Cog):
 		if payload.member.bot:
 			return
 
-		config = await Config.get(payload.guild_id)
+		config = await Config.GuildConfig.from_id(payload.guild_id)
 		if config is None:
 			return
 		message = (
-			await Client.BOT.get_partial_messageable(payload.channel_id, guild_id=payload.guild_id)
+			await Client.BOT.get_partial_messageable(payload.channel_id, guild_id = payload.guild_id)
 			.get_partial_message(payload.message_id)
 			.fetch()
 		)
@@ -115,23 +115,23 @@ class Listeners(commands.Cog):
 					if lower_content.startswith("## clip vote"):
 						for attachment in message.attachments:
 							await thread.send(
-								content=f"Clip provided by <@{ids.group(1)}>",
-								file=await attachment.to_file()
+								content = f"Clip provided by <@{ids.group(1)}>",
+								file = await attachment.to_file()
 							)
-						await message.delete(delay=3)
+						await message.delete(delay = 3)
 
 					elif lower_content.startswith("## alias vote"):
 						alias = re.search(r"Alias: \"([A-z0-9]+)\"", message.content, re.IGNORECASE)
 						if alias is None:
 							return
 						await thread.starter_message.edit(
-							content=thread.starter_message.content + f"\n- {alias}"
+							content = thread.starter_message.content + f"\n- {alias}"
 						)
-						await message.delete(delay=3)
+						await message.delete(delay = 3)
 					else:
 						return
 			else:
-				await message.delete(delay=3)
+				await message.delete(delay = 3)
 		pass
 	# endregion
 	# region Message
@@ -141,7 +141,7 @@ class Listeners(commands.Cog):
 		if message.author.bot:
 			return
 
-		config = await Config.get(message.guild.id)
+		config = await Config.GuildConfig.from_id(message.guild.id)
 		if config is None:
 			return
 		if "clip" in message.content.lower():
@@ -166,7 +166,7 @@ class Listeners(commands.Cog):
 				else:
 					cooldown_reply = f"You are under cooldown. It will expire {timeUtil.discord_timestamp(expire_time, "R")}"
 				try:
-					await message.reply(cooldown_reply, delete_after=5)
+					await message.reply(cooldown_reply, delete_after = 5)
 				except discord.HTTPException:
 					self.logger.exception(f"Could not send clip cooldown reply to user {message.author.id}")
 				return
@@ -174,20 +174,20 @@ class Listeners(commands.Cog):
 			clip_urls:list[str] = []
 			part = 0
 			try:
-				async for clip_message in subject.history(limit=None, oldest_first=True):
+				async for clip_message in subject.history(limit = None, oldest_first = True):
 					for attachment in clip_message.attachments:
 						# The next attachment proves this is a multipart reply.
 						if len(clip_urls) == 10:
-							await message.reply(f"Part {part+1}:\n{"\n".join(clip_urls)}", mention_author=False)
+							await message.reply(f"Part {part+1}:\n{"\n".join(clip_urls)}", mention_author = False)
 							part += 1
 							clip_urls.clear()
 						clip_urls.append(attachment.url)
 				if part:
-					await message.reply(f"Part {part+1}:\n{"\n".join(clip_urls)}", mention_author=False)
+					await message.reply(f"Part {part+1}:\n{"\n".join(clip_urls)}", mention_author = False)
 				elif clip_urls:
-					await message.reply(f"Here you go\n{"\n".join(clip_urls)}", mention_author=False)
+					await message.reply(f"Here you go\n{"\n".join(clip_urls)}", mention_author = False)
 				else:
-					await message.reply("No clips found.", mention_author=False)
+					await message.reply("No clips found.", mention_author = False)
 			except discord.HTTPException:
 				self.logger.exception(f"Clip request failed for user {message.author.id} in source channel {subject.id} after {part} completed batches")
 				failure = "I couldn't complete this clip request."
@@ -195,7 +195,7 @@ class Listeners(commands.Cog):
 					failure += " The results above are incomplete."
 				failure += " Please try again later. This attempt counts toward your cooldown."
 				try:
-					await message.reply(failure, mention_author=False)
+					await message.reply(failure, mention_author = False)
 				except discord.HTTPException:
 					self.logger.exception(f"Could not send clip failure reply to user {message.author.id}")
 			return
@@ -212,7 +212,7 @@ class Listeners(commands.Cog):
 	# region Scheduled Event
 	@commands.Cog.listener()
 	async def on_scheduled_event_create(self, event:discord.ScheduledEvent):
-		config = await Config.get(event.guild_id)
+		config = await Config.GuildConfig.from_id(event.guild_id)
 		if config is None:
 			return
 
@@ -250,11 +250,11 @@ class Listeners(commands.Cog):
 			applied_tags = [tag for tag in news_ch.available_tags if tag.name in data.tags]
 
 			await news_ch.create_thread(
-				name=title_truncated,
-				reason="Autogenerated thread under news post",
-				content=content,
-				embed=embed,
-				applied_tags=applied_tags
+				name = title_truncated,
+				reason = "Autogenerated thread under news post",
+				content = content,
+				embed = embed,
+				applied_tags = applied_tags
 			)
 			await asyncio.sleep(0.1)
 		self.logger.debug("Dispatch for NewsAPI Post complete")

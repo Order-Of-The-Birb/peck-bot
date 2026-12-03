@@ -14,7 +14,7 @@ class ForumChannel(discord.ForumChannel):
 			if exclude_pinned and thread.flags.pinned:
 				continue
 			yield thread
-		async for thread in self.archived_threads(limit=None):
+		async for thread in self.archived_threads(limit = None):
 			yield thread
 
 	async def get_by_name(self, channel_name: str) -> discord.Thread | None:
