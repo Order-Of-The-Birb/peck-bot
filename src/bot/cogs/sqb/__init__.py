@@ -1,6 +1,7 @@
 import asyncio
 import logging
 from datetime import UTC, datetime, time, timedelta
+import re
 
 import discord
 from discord.ext import commands, tasks
@@ -25,6 +26,9 @@ class SQBCog(commands.GroupCog, group_name="sqb"):
 				name="Recruit for SQB",
 				callback=self.recruit
 			)
+		)
+		self.tasks = (
+			self.sqb_post,
 		)
 		self.logger = logging.getLogger(__name__)
 		self.logger.debug(f"{self.__class__.__name__} initialized")
@@ -143,7 +147,42 @@ class SQBCog(commands.GroupCog, group_name="sqb"):
 			await interaction.edit_original_response(content=f"Next BR:\n# {bracket.bracket.br:.1f}\nBracket starts {timeUtil.discord_timestamp(bracket.bracket.start, timeUtil.timestampTypes.RELATIVE)} and ends {timeUtil.discord_timestamp(bracket.bracket.end, timeUtil.timestampTypes.RELATIVE)}")
 
 	@discord.app_commands.command(name="analyze")
-	async def analyze_replay(self, interaction: ext.Interaction, url: str):
+	@Client.guild_only()
+	async def analyze_replay(self, interaction: ext.Interaction, session_id: str):
+		await interaction.response.defer(thinking=True)
+
+		replay_data = await ThunderAPI.replay(session_id)
+		enemy_team = None
+		friendly_team = None
+		squadron_data = await ThunderAPI.clan.get(interaction.extras["config"].squadron)
+		for user in replay_data.results.team1.values():
+			if user.clanTag != squadron_data.tag:
+				continue
+			enemy_team = replay_data.results.team2
+			friendly_team = replay_data.results.team1
+			break
+		else:
+			for user in replay_data.results.team2.values():
+				if user.clanTag != squadron_data.tag:
+					continue
+				enemy_team = replay_data.results.team1
+				friendly_team = replay_data.results.team2
+				break
+		if enemy_team is None or friendly_team is None:
+			await interaction.edit_original_response(content="Neither team is specifically ours")
+			return
+
+		enemy_vehicles = {}
+		for enemy, data in enemy_team.items():
+			enemy_vehicles[enemy] = [data.lineup.vehicles.keys()]
+
+		teamkills = {}
+		for user, data in friendly_team.items():
+			if data.stats.teamKills == 0:
+				continue
+			teamkills[user] = data.stats.teamKills
+
+		
 		pass # TODO: Implement SQB replay analyzing
 	#endregion
 	#region Tasks
@@ -250,11 +289,14 @@ class SQBCog(commands.GroupCog, group_name="sqb"):
 	async def cog_load(self):
 		for item in self.context_items:
 			Client.BOT.tree.add_command(item)
-		self.posting_task = self.sqb_post.start()
+		for item in self.tasks:
+			item.start()
+
 	async def cog_unload(self):
 		for item in self.context_items:
 			Client.BOT.tree.remove_command(item.name, type=item.type)
-		self.posting_task.cancel()
+		for item in self.tasks:
+			item.cancel()
 
 async def setup(bot: Client._Bot):
 	await bot.add_cog(SQBCog())

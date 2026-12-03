@@ -28,56 +28,69 @@ class NewsModel(BaseModel):
 	created:datetime # Article Creation Time
 	importance:ImportanceLevel
 
-class ReplayResultsModel(BaseModel):
-	class UserModel(BaseModel):
-		class StatsModel(BaseModel):
-			kills: int
-			groundKills: int
-			humanKills: int
-			navalKills: int
-			teamKills: int
-			aiKills: int
-			aiGroundKills: int
-			aiNavalKills: int
-			assists: int
-			deaths: int
-			captureZone: int
-			damageZone: int
-			score: int
-			awardDamage: int
-			missileEvades: int
-			ammoInterceptions: int
-		class LineupModel(BaseModel):
-			class VehicleModel(BaseModel):
-				rank: int
-				battlerating: float
-			vehicles: dict[str, VehicleModel] = Field(
-				description="Vehicles in the lineup of the player. Key is the internal name of the vehicle, such as `germ_leopard_2pl`",
-				examples=[
-				{
-					"ef_2000_block_10": {
-						"rank": 9,
-						"battlerating": 13.3
-					},
-				}, {
-					"germ_leopard_2pl": {
-						"rank": 8,
-						"battlerating": 11.3
-					},
-				}, {
-					"tiger_had_spain": {
-						"rank": 7,
-						"battlerating": 9.7
-					}
-				}]
-			)
-			maxBr: float = Field(description="Maximum battle rating of the user's lineup", examples=[6.7, 8.0, 9.7])
-		clanTag: str | None = Field(default=None, description="Clan tag of the user, if applicable. Includes border", examples=["┾PECK┿", ""])
-		userId: int
-		autosquad: bool = Field(description="Whether the user was assigned into a squad automatically")
-		squadId: int = Field(description="Squad ID of the user. Number is still generated if not in a squad. Looks like 4000+ are players playing alone", examples=[1001, 1002, 1000, 4096, 4097, 4098])
-		stats: StatsModel
-		lineup: LineupModel
+class ReplayModel(BaseModel):
+	class MatchModel(BaseModel):
+		version: int
+		map: str
+		mapSettings: str
+		mapType: str
+		difficulty: str
+		battleType: str
+	class ResultsModel(BaseModel):
+		class UserModel(BaseModel):
+			class StatsModel(BaseModel):
+				kills: int
+				groundKills: int
+				humanKills: int
+				navalKills: int
+				teamKills: int
+				aiKills: int
+				aiGroundKills: int
+				aiNavalKills: int
+				assists: int
+				deaths: int
+				captureZone: int
+				damageZone: int
+				score: int
+				awardDamage: int
+				missileEvades: int
+				ammoInterceptions: int
+			class LineupModel(BaseModel):
+				class VehicleModel(BaseModel):
+					rank: int
+					battlerating: float
+				vehicles: dict[str, VehicleModel] = Field(
+					description="Vehicles in the lineup of the player. Key is the internal name of the vehicle, such as `germ_leopard_2pl`",
+					examples=[
+					{
+						"ef_2000_block_10": {
+							"rank": 9,
+							"battlerating": 13.3
+						},
+					}, {
+						"germ_leopard_2pl": {
+							"rank": 8,
+							"battlerating": 11.3
+						},
+					}, {
+						"tiger_had_spain": {
+							"rank": 7,
+							"battlerating": 9.7
+						}
+					}]
+				)
+				maxBr: float = Field(description="Maximum battle rating of the user's lineup", examples=[6.7, 8.0, 9.7])
+			clanTag: str | None = Field(default=None, description="Clan tag of the user, if applicable. Includes border", examples=["┾PECK┿", ""])
+			userId: int
+			autosquad: bool = Field(description="Whether the user was assigned into a squad automatically")
+			squadId: int = Field(description="Squad ID of the user. Number is still generated if not in a squad. Looks like 4000+ are players playing alone", examples=[1001, 1002, 1000, 4096, 4097, 4098])
+			stats: StatsModel
+			lineup: LineupModel
 
-	team1: dict[str, UserModel]
-	team2: dict[str, UserModel]
+		team1: dict[str, UserModel]
+		team2: dict[str, UserModel]
+
+	status: Literal["OK"]
+	matchId: int
+	match: MatchModel
+	results: ResultsModel

@@ -138,17 +138,13 @@ class Listeners(commands.Cog):
 	trevortimes:int = 0
 	@commands.Cog.listener()
 	async def on_message(self, message:discord.Message):
-
 		if message.author.bot:
 			return
 
 		config = await Config.get(message.guild.id)
 		if config is None:
 			return
-		if message.channel == config.get(Config.Channels.WTNEWS):
-			if "warthunder.com" not in message.content.lower():
-				await message.delete()
-		elif "clip" in message.content.lower():
+		if "clip" in message.content.lower():
 			CLIPS_CATEGORY = config.get(Config.Categories.CLIPS)
 			subjects = CLIPS_CATEGORY.text_channels
 			subject = next((
@@ -204,7 +200,7 @@ class Listeners(commands.Cog):
 					self.logger.exception(f"Could not send clip failure reply to user {message.author.id}")
 			return
 		elif any(i in message.content.lower() for i in ["updoot", "downdoot", "upvote", "downvote"]):
-			updoot_msg = message.reference if message.reference else message
+			updoot_msg = message.reference.resolved if message.reference and message.reference.resolved is not None else message
 			await updoot_msg.add_reaction(Client.BOT.get_emoji(1277999470038220902))
 			await asyncio.sleep(0.2)
 			await updoot_msg.add_reaction(Client.BOT.get_emoji(1277999500262244362))

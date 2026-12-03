@@ -15,7 +15,7 @@ from utils.models.thunderapi.clan import (
 	CurrentSQBBracket,
 	SQBTimeBracket,
 )
-from utils.models.thunderapi.generic import NewsModel, ReplayResultsModel
+from utils.models.thunderapi.generic import NewsModel, ReplayModel
 from utils.models.thunderapi.market import ItemModel, OrderHistoryModel, OrdersModel
 from utils.models.thunderapi.user import GetModel, TerseModel
 
@@ -23,10 +23,11 @@ _logger = getLogger(__name__)
 
 _api_url: str = getenv("thunderapi_url", "http://127.0.0.1:8008/")
 
-async def replay(replay_id:str|int) -> ReplayResultsModel:
+async def replay(replay_id:str|int) -> ReplayModel:
 	if isinstance(replay_id, str):
 		replay_id = int(replay_id, 16)
-	return ReplayResultsModel.model_validate(await _get_json(f"/v1/replay/{replay_id:X16}"))
+	data = await _get_json(f"/v1/replay/{replay_id:016X}")
+	return ReplayModel.model_validate(data)
 
 async def news_ws() -> AsyncGenerator[NewsModel, NoReturn]:
 	while True:
@@ -89,6 +90,10 @@ class market:
 	@staticmethod
 	async def orders_history(item_hash:str) -> OrderHistoryModel:
 		return OrderHistoryModel.model_validate(await _get_json(f"/v1/market/{item_hash}/history"))
+class units:
+	@staticmethod
+	async def get_loc(vehicle: str) -> ...:
+		return ....model_validate(await _get_json(f"/v1/units/{vehicle}/localization"))
 
 #region Helpers
 async def _get_json(path: str, **kwargs) -> Any:

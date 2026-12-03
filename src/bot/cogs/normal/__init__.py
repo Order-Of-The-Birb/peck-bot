@@ -1,9 +1,10 @@
+import asyncio
 import logging
 import re
 from datetime import UTC, datetime, time, timedelta
 
 import discord
-from discord.ext import commands
+from discord.ext import commands, tasks
 from psutil import Process as psutilProcess
 from psutil import virtual_memory
 from psutil._common import bytes2human
@@ -19,6 +20,12 @@ from . import modals as Modals
 
 class NormalCog(commands.Cog):
 	def __init__(self):
+		self.context_items = (
+			discord.app_commands.ContextMenu(
+				name="Add up/downvote reactions",
+				callback=self.updoot_msg
+			),
+		)
 		self.logger = logging.getLogger(__name__)
 		self.logger.debug(f"{self.__class__.__name__} initialized")
 
@@ -133,6 +140,24 @@ class NormalCog(commands.Cog):
 			content=f"We are currently in off-peak time\nPeak time starts {timeUtil.discord_timestamp(next_peak_start, type=timeUtil.timestampTypes.RELATIVE)}",
 			ephemeral=True
 		)
+
+	#region Tasks
+
+	#endregion
+	#region Context Menu
+	async def updoot_msg(self, interaction: discord.Interaction, message: discord.Message):
+		await interaction.response.defer(ephemeral=True)
+		await message.add_reaction(Client.BOT.get_emoji(1277999470038220902))
+		await asyncio.sleep(0.2)
+		await message.add_reaction(Client.BOT.get_emoji(1277999500262244362))
+		await interaction.edit_original_response(content="Successfully added reactions")
+	#endregion
+	async def cog_load(self):
+		for item in self.context_items:
+			Client.BOT.tree.add_command(item)
+	async def cog_unload(self):
+		for item in self.context_items:
+			Client.BOT.tree.remove_command(item.name, type=item.type)
 
 async def setup(bot: Client._Bot):
 	await bot.add_cog(NormalCog())
