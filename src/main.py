@@ -23,6 +23,11 @@ formatter = logging.Formatter(f"%(asctime)s:%(name)-{min(max(len(ext) for ext in
 handler.setFormatter(formatter)
 handler.namer = log_namer
 logger.addHandler(handler)
+
+console_handler = logging.StreamHandler()
+console_handler.setFormatter(formatter)
+logger.addHandler(console_handler)
+
 logger.setLevel(logging.DEBUG if paths.DEBUG else logging.INFO)
 logging.getLogger("discord").setLevel(logging.WARNING)
 
