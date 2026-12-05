@@ -1,12 +1,15 @@
+import anyio
+import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from enum import Enum, auto
-from json import loads as load_json
+from json import loads as load_json, load as load_json_fp, dump as dump_json_fp
 from os import getenv
 from random import choice
 from typing import Annotated, Literal, overload
 from urllib.parse import quote_plus
+from pathlib import Path
 
 import discord
 from aiohttp import ClientResponseError
@@ -40,7 +43,7 @@ class Roles(Enum):
 class Categories(Enum):
 	SQUAD_VC = auto()
 
-__CACHE: dict[int, GuildConfig] = {}
+_CACHE: dict[int, GuildConfig] = {}
 class GuildConfig:
 	class _Management:
 		squadron_id: int
@@ -215,6 +218,7 @@ class GuildConfig:
 				data[i] = GuildConfig._Management.Entry.from_dict(user)
 			return tuple(data)
 
+	__CONFIG_PATH: Path
 	__ID: int
 	__CHANNELS: dict[Channels, int]
 	__ROLES: dict[Roles, int|list[int]]
@@ -228,7 +232,8 @@ class GuildConfig:
 		roles: dict[Roles, int|list[int]],
 		categories: dict[Categories, int],
 		squadron_id: int | None,
-		management: _Management | None
+		management: _Management | None,
+		config_path: Path
 	):
 		self.__ID = id
 		self.__CHANNELS = channels
@@ -236,33 +241,41 @@ class GuildConfig:
 		self.__CATEGORIES = categories
 		self.__SQUADRON_ID = squadron_id
 		self.__MANAGEMENT = management
+		self.__CONFIG_PATH = config_path
 
 	@classmethod
-	async def from_id(cls, guild_id: int | ext.Interaction | None) -> "GuildConfig | None":
+	async def from_id(cls, guild_id: int | ext.Interaction | None, create: bool = False) -> "GuildConfig | None":
 		if guild_id is None:
 			return None
 		if isinstance(guild_id, ext.Interaction):
 			guild_id = guild_id.guild_id
-		if guild_id in __CACHE:
-			return __CACHE[guild_id]
+		if guild_id in _CACHE:
+			return _CACHE[guild_id]
 
 		path = GUILDS / f"{guild_id}.json"
 		if not path.exists():
+			if create:
+				path.touch(0o600)
+				async with await anyio.open_file(path, "w") as file:
+					file.write(r"{}")
+				return await cls.from_id(guild_id)
 			return None
 		if Client.BOT.get_guild(guild_id) is None:
 			path.unlink()
 			return None # Bot is no longer in the given guild
 
-		config:dict[str, dict] = load_json(path.read_text())
+		async with await anyio.open_file(path, "r") as file:
+			config:dict[str, dict] = await asyncio.to_thread(load_json_fp, file)
 
-		__CACHE[guild_id] = config
+		_CACHE[guild_id] = config
 		return cls(
 			id = guild_id,
 			channels = config.get("channels", {}),
 			roles = config.get("roles", {}),
 			categories = config.get("categories", {}),
 			squadron_id = config.get("squadron"),
-			management = await cls._Management.login(config.get("squadron"))
+			management = await cls._Management.login(config.get("squadron")),
+			config_path = path
 		)
 
 	@staticmethod
@@ -275,6 +288,7 @@ class GuildConfig:
 				continue
 			yield config
 
+	#region Get
 	@overload
 	def get(self, value: Literal[Roles.COMMON]) -> tuple[discord.Role, ...]: ...
 	@overload
@@ -316,6 +330,7 @@ class GuildConfig:
 				return ()
 			return self.guild.get_role(self.__ROLES[value])
 		return None
+	#endregion
 
 	@property
 	def guild(self)	-> discord.Guild:
@@ -358,11 +373,15 @@ class GuildConfig:
 			return choice(attachments)
 		return None
 
-	async def setup(self, channel: Channels):
-		# TODO: Implement
-		if channel in [Channels.ANNOUNCEMENTS, Channels.AUDIT_LOG, Channels.LOGS, Channels.SCORE, Channels.PROPAGANDA]:
-			pass
-		elif channel in [Channels.WTNEWS, Channels.CLIPS]:
-			pass
-		else:
-			return NotImplemented
+	async def set(
+		self,
+		key:Roles|Channels|Categories,
+		value:int|discord.TextChannel|discord.ForumChannel|discord.VoiceChannel|discord.CategoryChannel|discord.Role
+	):
+		if not isinstance(value, int):
+			value = value.id
+		async with await anyio.open_file(self.__CONFIG_PATH) as file:
+			content = await asyncio.to_thread(load_json_fp, file)
+		content[key.name] = value
+		async with await anyio.open_file(self.__CONFIG_PATH, "w") as file:
+			await asyncio.to_thread(dump_json_fp, content, file, indent=4)
