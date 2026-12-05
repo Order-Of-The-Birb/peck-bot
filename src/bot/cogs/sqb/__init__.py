@@ -147,7 +147,7 @@ class SQBCog(commands.GroupCog, group_name = "sqb"):
 		else:
 			await interaction.edit_original_response(content = f"Next BR:\n# {bracket.bracket.br:.1f}\nBracket starts {timeUtil.discord_timestamp(bracket.bracket.start, timeUtil.timestampTypes.RELATIVE)} and ends {timeUtil.discord_timestamp(bracket.bracket.end, timeUtil.timestampTypes.RELATIVE)}")
 
-	@discord.app_commands.command(name = "analyze")	
+	@discord.app_commands.command(name = "analyze")
 	@Client.guild_only()
 	async def analyze_replay(self, interaction: ext.Interaction, session_id: str):
 		await interaction.response.defer(thinking = True)

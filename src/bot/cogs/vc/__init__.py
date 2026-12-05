@@ -110,7 +110,7 @@ class VcCog(commands.GroupCog, group_name = "squad"):
 	@tasks.loop(seconds = vc_check_frequency.total_seconds())
 	async def channels_check(self):
 		await Client.BOT.wait_until_ready()
-		async for guild in Config.guilds():
+		async for guild in Config.GuildConfig.guilds():
 			dc_guild = guild.guild
 			if dc_guild.id not in self.voice_channels:
 				self.logger.debug(f"Initializing voice channels for guild {dc_guild.id}")
