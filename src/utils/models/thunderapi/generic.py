@@ -34,8 +34,20 @@ class Replay:
 		map: str
 		mapSettings: str
 		mapType: str
-		difficulty: str
+		difficulty: Literal["arcade", "realistic", "simulator"]
 		battleType: str
+		mode: str
+		gameVersion: int
+		weather: str
+		gameTypeName: str
+		killLimit: int
+		scoreLimit: int
+		timeLimit: int
+		startTime: int
+		playerCount: int
+		isLimitedAmmo: bool
+		isLimitedFuel: bool
+
 	class ResultsModel(BaseModel):
 		class UserModel(BaseModel):
 			class StatsModel(BaseModel):
