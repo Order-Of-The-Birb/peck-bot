@@ -5,8 +5,10 @@ from dataclasses import dataclass
 
 from discord.utils import escape_markdown
 
+from utils.squadron import PECK_SQUADRON_NAME, SQB_RANK_SEARCH_LIMIT, SQB_RANK_SOURCE_URL, squadron_url
 
-DATA_API_ERROR = "I can’t reach Peck Bot’s War Thunder data service right now. Try again later."
+
+LOOKUP_ERROR = "I couldn’t complete that War Thunder lookup right now. Try again later."
 
 _SQB = r"(?:realistic\s+)?(?:sqb|squadron battles)"
 _SQB_QUESTIONS = (
@@ -29,6 +31,23 @@ _VEHICLE_QUESTIONS = (
 _MODE_SUFFIX = re.compile(rf" in (?P<mode>{_MODE})$", re.IGNORECASE)
 _SCHEDULE_TIME = re.compile(r"<t:\d{1,12}:F>")
 _RATING = re.compile(r"\d{1,2}(?:\.\d)?")
+_PECK = r"(?:our squadron|peck(?: squadron)?|order of the birb)"
+_PECK_SUBJECT = rf"(?:we|{_PECK})"
+_LEADERBOARD = r"(?:the )?(?:war ?thunder(?:'s)? )?(?:(?:overall|global|realistic) )*(?:(?:sqb|squadron battles|squadron) )?leaderboard"
+_RANK_QUESTIONS = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
+    rf"what(?:'s| is) (?:the )?(?:current )?{_PECK}(?:'s)? (?:overall )?"
+    r"(?:(?:sqb|squadron battles|(?:squadron )?leaderboard) )?(?:rank|position|placement)",
+    rf"what(?:'s| is) (?:the )?(?:current )?(?:rank|position|placement) (?:of|for) {_PECK}(?: on {_LEADERBOARD})?",
+    rf"where (?:is|are|do|does) {_PECK_SUBJECT}(?: (?:rank(?:ed)?|placed|stand))? (?:on|in) {_LEADERBOARD}",
+    rf"(?:i want to know )?on {_LEADERBOARD}(?: (?:on|in) war ?thunder)?, where {_PECK_SUBJECT} (?:is|are) (?:ranked|placed)",
+))
+_TOP_MEMBERS = re.compile(
+    rf"(?:(?:show|give)(?: me)? |who (?:has|are) )?(?:the )?"
+    rf"(?:(?P<squadron>our|{_PECK}(?:'s)?) )?top(?: (?P<limit>10|[1-9]))? "
+    rf"(?:(?P<category>peck|sqb|squadron battles|member) )?(?:players|members|ratings)"
+    rf"(?: (?:in|of|for) (?P<within>{_PECK}))?",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -36,10 +55,15 @@ class Lookup:
     tool: str
     vehicle: str | None = None
     mode: str | None = None
+    limit: int | None = None
 
 
 def match_lookup(prompt: str) -> Lookup | None:
     question = " ".join(prompt.replace("’", "'").split()).rstrip("?.!")
+    if any(pattern.fullmatch(question) for pattern in _RANK_QUESTIONS):
+        return Lookup("get_sqb_rank")
+    if (members := _TOP_MEMBERS.fullmatch(question)) and (members["squadron"] or members["category"] or members["within"]):
+        return Lookup("get_sqb_leaderboard", limit=int(members["limit"]) if members["limit"] else None)
     first, _, rest = question.partition("?")
     if any(pattern.fullmatch(first) for pattern in _SQB_QUESTIONS) and (
         not rest or _SQB_TIMING.fullmatch(rest.strip())
@@ -84,8 +108,6 @@ def _format_sqb(result: dict) -> str:
     if result.get("status") == "invalid_timezone":
         return "Use a timezone such as `Europe/Zurich` or `UTC+01:00`."
     active = _window(result, "active_window")
-    if "active_window" not in result:  # During rollout the separate data service can still be on the old version.
-        active = next((w for w in result.get("windows", ()) if w.get("status") == "active"), {})
     upcoming = _window(result, "next_window")
     cap = _rating(active.get("max_br") if active else result.get("max_br"))
     next_cap = _rating(upcoming.get("max_br"))
@@ -108,6 +130,32 @@ def _format_sqb(result: dict) -> str:
         text += f" The next window starts {next_start}"
         text += f" (BR **{next_cap}**)." if next_cap and next_cap != cap else "."
     return text
+
+
+def _format_sqb_rank(result: dict) -> str:
+    status = result.get("status")
+    if status == "ok":
+        rank, rating = result["rank"], result["rating"]
+        text = f"PECK is **#{rank:,}** in Realistic Squadron Battles with **{rating:,}** rating points."
+    elif status == "not_found":
+        text = f"PECK didn’t appear in the first {SQB_RANK_SEARCH_LIMIT:,} places in Realistic Squadron Battles."
+    else:
+        text = "I couldn’t verify PECK’s Realistic Squadron Battles rank right now. Try again in a moment."
+    return f"{text}\n[War Thunder squadron leaderboard](<{SQB_RANK_SOURCE_URL}>)"
+
+
+def _format_sqb_members(result: dict) -> str:
+    if result.get("status") != "ok":
+        return "I couldn’t look up PECK’s Squadron Battles member ratings right now. Try again later."
+    members = result["members"]
+    if not members:
+        return "War Thunder doesn’t list any rated Squadron Battles players for PECK right now."
+    lines = ["**PECK’s Squadron Battles member ratings**"]
+    for position, member in enumerate(members, 1):
+        name = escape_markdown(member["name"], ignore_links=False)
+        lines.append(f"{position}. {name} — {member['sqb_rating']:,}")
+    lines.append(f"[War Thunder squadron profile](<{squadron_url(PECK_SQUADRON_NAME)}>)")
+    return "\n".join(lines)
 
 
 def _format_vehicle(result: dict, mode: str | None) -> str:
@@ -146,8 +194,12 @@ def _format_vehicle(result: dict, mode: str | None) -> str:
 
 
 def format_lookup(lookup: Lookup, result: dict) -> str:
-    if result.get("status") == "data_api_unavailable":
-        return DATA_API_ERROR
+    if result.get("status") == "lookup_failed":
+        return LOOKUP_ERROR
     if lookup.tool == "get_sqb_today":
         return _format_sqb(result)
+    if lookup.tool == "get_sqb_rank":
+        return _format_sqb_rank(result)
+    if lookup.tool == "get_sqb_leaderboard":
+        return _format_sqb_members(result)
     return _format_vehicle(result, lookup.mode)

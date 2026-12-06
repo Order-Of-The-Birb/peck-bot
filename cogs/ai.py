@@ -1,6 +1,5 @@
 import asyncio
 import logging
-from contextlib import suppress
 from os import getenv
 from typing import TYPE_CHECKING
 
@@ -26,21 +25,14 @@ class PeckAICog(commands.Cog):
 		self.bot = bot
 		self.ai = ai
 		self.inference = asyncio.Lock()
-		self._health_check: asyncio.Task[None] | None = None
 
 	async def cog_load(self):
-		self._health_check = asyncio.create_task(self.ai.check_data_service())
+		await self.ai.start()
 
 	async def cog_unload(self):
-		try:
-			if self._health_check is not None:
-				self._health_check.cancel()
-				with suppress(asyncio.CancelledError):
-					await self._health_check
-		finally:
-			await self.ai.close()
+		await self.ai.close()
 
-	def mention_prompt(self, message: discord.Message) -> str | None:
+	async def _get_prompt(self, message: discord.Message) -> str | None:
 		bot_user = self.bot.user
 		if (
 			bot_user is None or message.author.bot or message.webhook_id is not None
@@ -52,6 +44,17 @@ class PeckAICog(commands.Cog):
 		for mention in (f"<@{bot_user.id}>", f"<@!{bot_user.id}>"):
 			if content.startswith(mention):
 				return content[len(mention):].lstrip().removeprefix(",").strip()
+		reference = message.reference
+		if message.type != discord.MessageType.reply or reference is None:
+			return None
+		target = reference.resolved or reference.cached_message
+		if target is None and reference.message_id is not None and reference.channel_id == message.channel.id:
+			try:
+				target = await message.channel.fetch_message(reference.message_id)
+			except discord.HTTPException:
+				return None
+		if isinstance(target, discord.Message) and target.author.id == bot_user.id:
+			return content.strip()
 		return None
 
 	def _stored_timezone(self, author_id: int) -> int | None:
@@ -73,17 +76,16 @@ class PeckAICog(commands.Cog):
 		except discord.HTTPException:
 			logger.warning("Could not send the Peck AI response to Discord")
 
-	@commands.Cog.listener()
-	async def on_message(self, message: discord.Message):
-		prompt = self.mention_prompt(message)
+	async def handle_message(self, message: discord.Message) -> bool:
+		prompt = await self._get_prompt(message)
 		if prompt is None:
-			return
+			return False
 		if not prompt:
-			await self._reply(message, "Add your question after the mention.")
-			return
+			await self._reply(message, "Add a question to your message.")
+			return True
 		if len(prompt) > MAX_PROMPT_LENGTH:
 			await self._reply(message, f"Please keep your question to {MAX_PROMPT_LENGTH:,} characters.")
-			return
+			return True
 
 		lookup = match_lookup(prompt)
 		author_id = message.author.id
@@ -98,7 +100,7 @@ class PeckAICog(commands.Cog):
 					await self.inference.acquire()
 			except TimeoutError:
 				await self._reply(message, "Airbot is still busy. Try again in a moment.")
-				return
+				return True
 			try:
 				answer = await self.ai.answer(prompt, default_timezone=timezone)
 			except PeckAIError:
@@ -107,6 +109,7 @@ class PeckAICog(commands.Cog):
 			finally:
 				self.inference.release()
 		await self._reply(message, answer)
+		return True
 
 
 async def setup(bot: 'Bot'):
