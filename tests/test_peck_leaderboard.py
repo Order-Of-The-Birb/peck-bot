@@ -1,8 +1,9 @@
 import asyncio
 from contextlib import nullcontext
 import json
+from threading import Event
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
 from modules import peck_leaderboard
 from utils.wt import SQBData, SQBLookupError
@@ -37,6 +38,32 @@ class SquadronRankSourceTests(unittest.TestCase):
         with self.assertRaises(SQBLookupError):
             self.fetch()
 
+    def test_cancelled_search_does_not_start_requests(self):
+        stop_event = Event()
+        stop_event.set()
+
+        with patch("utils.wt.requests.get") as get:
+            with self.assertRaisesRegex(SQBLookupError, "cancelled"):
+                SQBData.fetch_data(stop_event=stop_event)
+
+        get.assert_not_called()
+
+    def test_cancelled_search_does_not_retry_rate_limited_page(self):
+        stop_event = Event()
+
+        def rate_limited(*args, **kwargs):
+            stop_event.set()
+            return nullcontext(MagicMock(status_code=429, headers={"Retry-After": "1"}))
+
+        with (
+            patch("utils.wt.SQB_RANK_SEARCH_LIMIT", 20),
+            patch("utils.wt.requests.get", side_effect=rate_limited) as get,
+        ):
+            with self.assertRaisesRegex(SQBLookupError, "cancelled"):
+                SQBData.fetch_data(stop_event=stop_event)
+
+        get.assert_called_once()
+
 
 class SquadronRankTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
@@ -59,7 +86,7 @@ class SquadronRankTests(unittest.IsolatedAsyncioTestCase):
         })
         self.assertEqual(other, result)
         self.assertEqual(cached, result)
-        fetch.assert_called_once_with()
+        fetch.assert_called_once_with(stop_event=ANY)
 
     async def test_complete_miss_has_distinct_status(self):
         with patch.object(SQBData, "fetch_data", return_value=None):
@@ -87,7 +114,7 @@ class SquadronRankTests(unittest.IsolatedAsyncioTestCase):
     async def test_waiter_timeout_preserves_the_running_search(self):
         release = asyncio.Event()
 
-        async def fetch_in_thread(_fetch):
+        async def fetch_in_thread(_fetch, *, stop_event):
             await release.wait()
             return self.data
 
@@ -98,4 +125,23 @@ class SquadronRankTests(unittest.IsolatedAsyncioTestCase):
 
             release.set()
             self.assertEqual((await peck_leaderboard.get_sqb_rank())["rank"], 42)
-            fetch.assert_awaited_once_with(SQBData.fetch_data)
+            fetch.assert_awaited_once_with(SQBData.fetch_data, stop_event=ANY)
+
+    async def test_shutdown_signals_worker_and_cancels_waiter(self):
+        worker_started = asyncio.get_running_loop().create_future()
+
+        async def fetch_in_thread(_fetch, *, stop_event):
+            worker_started.set_result(stop_event)
+            await asyncio.Future()
+
+        with patch.object(peck_leaderboard.asyncio, "to_thread", side_effect=fetch_in_thread):
+            lookup = asyncio.create_task(peck_leaderboard.get_sqb_rank())
+            stop_event = await worker_started
+            await peck_leaderboard.stop_sqb_rank_refresh()
+
+            with self.assertRaises(asyncio.CancelledError):
+                await lookup
+            self.assertTrue(stop_event.is_set())
+
+        with patch.object(SQBData, "fetch_data", return_value=self.data):
+            self.assertEqual((await peck_leaderboard.get_sqb_rank())["rank"], 42)

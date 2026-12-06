@@ -1,4 +1,4 @@
-"""Read-only Squadron Battles schedule for the Peck tool endpoints."""
+"""Read-only Squadron Battles schedule for Peck Bot."""
 
 import asyncio
 import logging

@@ -1,6 +1,5 @@
 import asyncio
 import logging
-from contextlib import suppress
 from os import getenv
 from typing import TYPE_CHECKING
 
@@ -26,19 +25,12 @@ class PeckAICog(commands.Cog):
 		self.bot = bot
 		self.ai = ai
 		self.inference = asyncio.Lock()
-		self._health_check: asyncio.Task[None] | None = None
 
 	async def cog_load(self):
-		self._health_check = asyncio.create_task(self.ai.check_data_service())
+		await self.ai.start()
 
 	async def cog_unload(self):
-		try:
-			if self._health_check is not None:
-				self._health_check.cancel()
-				with suppress(asyncio.CancelledError):
-					await self._health_check
-		finally:
-			await self.ai.close()
+		await self.ai.close()
 
 	async def _get_prompt(self, message: discord.Message) -> str | None:
 		bot_user = self.bot.user

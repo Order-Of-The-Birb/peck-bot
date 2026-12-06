@@ -8,7 +8,7 @@ from discord.utils import escape_markdown
 from utils.squadron import PECK_SQUADRON_NAME, SQB_RANK_SEARCH_LIMIT, SQB_RANK_SOURCE_URL, squadron_url
 
 
-DATA_API_ERROR = "I can’t reach Peck Bot’s War Thunder data service right now. Try again later."
+LOOKUP_ERROR = "I couldn’t complete that War Thunder lookup right now. Try again later."
 
 _SQB = r"(?:realistic\s+)?(?:sqb|squadron battles)"
 _SQB_QUESTIONS = (
@@ -108,8 +108,6 @@ def _format_sqb(result: dict) -> str:
     if result.get("status") == "invalid_timezone":
         return "Use a timezone such as `Europe/Zurich` or `UTC+01:00`."
     active = _window(result, "active_window")
-    if "active_window" not in result:  # During rollout the separate data service can still be on the old version.
-        active = next((w for w in result.get("windows", ()) if w.get("status") == "active"), {})
     upcoming = _window(result, "next_window")
     cap = _rating(active.get("max_br") if active else result.get("max_br"))
     next_cap = _rating(upcoming.get("max_br"))
@@ -196,8 +194,8 @@ def _format_vehicle(result: dict, mode: str | None) -> str:
 
 
 def format_lookup(lookup: Lookup, result: dict) -> str:
-    if result.get("status") == "data_api_unavailable":
-        return DATA_API_ERROR
+    if result.get("status") == "lookup_failed":
+        return LOOKUP_ERROR
     if lookup.tool == "get_sqb_today":
         return _format_sqb(result)
     if lookup.tool == "get_sqb_rank":

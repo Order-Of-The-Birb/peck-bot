@@ -1,15 +1,18 @@
-"""Run one Discord question through Airbot's Chat Completions tool loop."""
+"""Answer Discord questions with War Thunder lookups and Airbot."""
 
 import asyncio
 import json
 import logging
-from os import getenv
+from contextlib import suppress
 from urllib.parse import urlsplit
 
 import aiohttp
 from discord.utils import escape_markdown
 
-from modules.peck_lookup import DATA_API_ERROR, Lookup, format_lookup
+from modules.peck_leaderboard import get_sqb_leaderboard, get_sqb_rank, stop_sqb_rank_refresh
+from modules.peck_lookup import LOOKUP_ERROR, Lookup, format_lookup
+from modules.peck_sqb import get_sqb_today
+from modules.peck_vehicles import get_vehicle_br, maintain_vehicle_catalog
 
 
 logger = logging.getLogger(__name__)
@@ -128,11 +131,11 @@ def _default_zone(timezone: str | int | None) -> tuple[str, str]:
 
 
 class PeckAI:
-    def __init__(self, base_url: str, model: str, *, data_api_url: str | None = None):
+    def __init__(self, base_url: str, model: str):
         self._chat_url = f"{_base_url(base_url)}/chat/completions"
-        self._data_url = _base_url(data_api_url or getenv("PECK_DATA_API_URL") or "http://127.0.0.1:5001")
         self._model = model
         self._session: aiohttp.ClientSession | None = None
+        self._catalog_refresh: asyncio.Task[None] | None = None
         self._closed = False
 
     def _get_session(self) -> aiohttp.ClientSession:
@@ -142,22 +145,24 @@ class PeckAI:
             self._session = aiohttp.ClientSession(cookie_jar=aiohttp.DummyCookieJar())
         return self._session
 
-    async def close(self) -> None:
-        self._closed = True
-        if self._session is not None:
-            await self._session.close()
+    async def start(self) -> None:
+        if self._catalog_refresh is None:
+            self._catalog_refresh = asyncio.create_task(maintain_vehicle_catalog(self._get_session()))
 
-    async def check_data_service(self) -> None:
+    async def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        if self._catalog_refresh is not None:
+            self._catalog_refresh.cancel()
         try:
-            async with self._get_session().get(
-                f"{self._data_url}/healthz", allow_redirects=False,
-                timeout=aiohttp.ClientTimeout(total=3),
-            ) as response:
-                payload = await _json_object(response, limit=1024)
-            if payload.get("service") != "peck-data":
-                raise ValueError("Unexpected data service response")
-        except (aiohttp.ClientError, TimeoutError, ValueError, RecursionError):
-            logger.warning("Peck data service health check failed; start or update modules.peck_data and check PECK_DATA_API_URL")
+            await stop_sqb_rank_refresh()
+            if self._catalog_refresh is not None:
+                with suppress(asyncio.CancelledError):
+                    await self._catalog_refresh
+        finally:
+            if self._session is not None:
+                await self._session.close()
 
     async def answer(self, prompt: str, *, default_timezone: str | int | None = None) -> str:
         try:
@@ -176,8 +181,8 @@ class PeckAI:
         try:
             return format_lookup(lookup, result)
         except (AttributeError, KeyError, TypeError):
-            logger.warning("Unexpected response from Peck data service for %s", lookup.tool)
-            return DATA_API_ERROR
+            logger.warning("Unexpected War Thunder lookup result for %s", lookup.tool)
+            return LOOKUP_ERROR
 
     async def _answer(self, prompt: str, default_timezone: str | int | None) -> str:
         messages = [{"role": "system", "content": _SYSTEM}, {"role": "user", "content": prompt}]
@@ -229,8 +234,8 @@ class PeckAI:
             })
             for call in assistant_calls:
                 result = await self._call_tool(call["function"], default_timezone)
-                if result.get("status") == "data_api_unavailable":
-                    return DATA_API_ERROR
+                if result.get("status") == "lookup_failed":
+                    return LOOKUP_ERROR
                 if call["function"]["name"] == "get_sqb_leaderboard" and result.get("status") == "ok":
                     result = {**result, "members": [
                         {**member, "discord_name": escape_markdown(member["name"], ignore_links=False)}
@@ -250,8 +255,19 @@ class PeckAI:
         if not isinstance(arguments, dict):
             return {"status": "invalid_arguments"}
 
-        zone_source = None
-        if function["name"] == "get_sqb_today":
+        if self._closed:
+            return {"status": "lookup_failed"}
+        name = function["name"]
+        # Bound each lookup independently of the Airbot request.
+        try:
+            async with asyncio.timeout(18):
+                return await self._run_lookup(name, arguments, default_timezone)
+        except Exception as error:
+            logger.warning("War Thunder lookup %s failed (%s)", name, type(error).__name__)
+            return {"status": "lookup_failed"}
+
+    async def _run_lookup(self, name: str, arguments: dict, default_timezone: str | int | None) -> dict:
+        if name == "get_sqb_today":
             if arguments.keys() - {"timezone"}:
                 return {"status": "invalid_arguments"}
             timezone, zone_source = _default_zone(default_timezone)
@@ -260,37 +276,23 @@ class PeckAI:
                 zone_source = "explicit"
             if not isinstance(timezone, str) or not 0 < len(timezone.strip()) <= 64:
                 return {"status": "invalid_timezone"}
-            path, params = "/v1/sqb/today", {"timezone": timezone.strip()}
-        elif function["name"] == "get_sqb_rank":
+            try:
+                result = await get_sqb_today(timezone=timezone.strip())
+            except ValueError:
+                return {"status": "invalid_timezone"}
+            return {**result, "timezone_source": zone_source}
+        if name == "get_sqb_rank":
             if arguments:
                 return {"status": "invalid_arguments"}
-            path, params = "/v1/sqb/rank", {}
-        elif function["name"] == "get_sqb_leaderboard":
+            return await get_sqb_rank()
+        if name == "get_sqb_leaderboard":
             limit = arguments.get("limit", 8)
             if arguments.keys() - {"limit"} or type(limit) is not int or not 1 <= limit <= 10:
                 return {"status": "invalid_arguments"}
-            path, params = "/v1/sqb/leaderboard", {"limit": limit}
-        elif function["name"] == "get_vehicle_br":
+            return await get_sqb_leaderboard(limit)
+        if name == "get_vehicle_br":
             vehicle = arguments.get("vehicle")
             if arguments.keys() != {"vehicle"} or not isinstance(vehicle, str) or not 2 <= len(vehicle.strip()) <= 80:
                 return {"status": "invalid_arguments"}
-            path, params = "/v1/vehicles/br", {"vehicle": vehicle.strip()}
-        else:
-            return {"status": "unknown_tool"}
-
-        try:
-            async with self._get_session().get(
-                self._data_url + path, params=params, allow_redirects=False,
-                timeout=aiohttp.ClientTimeout(total=18, connect=3),
-            ) as response:
-                if response.status == 422 and zone_source is not None:
-                    return {"status": "invalid_timezone"}
-                result = await _json_object(response, limit=32768)
-        except (aiohttp.ClientError, TimeoutError, ValueError, RecursionError) as exc:
-            # Avoid printing endpoint URLs or question text to logs.
-            detail = f"HTTP {exc.status}" if isinstance(exc, aiohttp.ClientResponseError) else type(exc).__name__
-            logger.warning("Peck data API request to %s failed (%s); check the data service and PECK_DATA_API_URL", path, detail)
-            return {"status": "data_api_unavailable"}
-        if zone_source is not None:
-            result["timezone_source"] = zone_source
-        return result
+            return await get_vehicle_br(self._get_session(), vehicle.strip())
+        return {"status": "unknown_tool"}

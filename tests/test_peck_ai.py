@@ -1,13 +1,12 @@
 import asyncio
+import json
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
-
-import aiohttp
+from unittest.mock import AsyncMock, MagicMock, Mock, call, patch
 
 from cogs.ai import PeckAICog
 from modules.peck_ai import PeckAI
-from modules.peck_lookup import DATA_API_ERROR, format_lookup, match_lookup
+from modules.peck_lookup import format_lookup, match_lookup
 from utils.bot import ChannelIDs
 
 
@@ -62,70 +61,72 @@ class DiscordLookupTests(unittest.IsolatedAsyncioTestCase):
         return args.args[0]
 
     async def test_screenshot_sequence_calls_data_even_with_ai_busy(self):
-        async def source(function, _timezone):
-            if function["name"] == "get_sqb_today":
-                return {"max_br": 12.0, "next_window": {"discord_start": "<t:1794790800:F>"}}
-            if "F-2 Premium from Japan" in function["arguments"]:
-                return {"status": "ok", "vehicle": "F-2A ADTW", "battle_ratings": {"air": {"RB": "13.0"}}}
-            self.assertIn("BMP-T", function["arguments"])
-            return {"status": "ok", "vehicle": "BMPT", "battle_ratings": {"ground": {"RB": "12.0"}}}
-
-        self.ai._call_tool = AsyncMock(side_effect=source)
-        async with self.cog.inference:
-            self.assertIn("12.0", await self.ask("what BR is SQB at currently?"))
-            self.assertIn("12.0", await self.ask("what's the current SQB BR?"))
-            self.assertIn("12.0", await self.ask("Realistic Squadron Battles"))
-            self.assertIn("Air: RB **13.0**", await self.ask("What BR is the F-2 Premium from Japan"))
-            self.assertIn("Ground: RB **12.0**", await self.ask("what BR is the BMP-T"))
+        self.bot.db.getByDID = lambda _: [SimpleNamespace(timezone=2)]
+        sqb_result = {"max_br": 12.0, "next_window": {"discord_start": "<t:1794790800:F>"}}
+        vehicles = [
+            {"status": "ok", "vehicle": "F-2A ADTW", "battle_ratings": {"air": {"RB": "13.0"}}},
+            {"status": "ok", "vehicle": "BMPT", "battle_ratings": {"ground": {"RB": "12.0"}}},
+        ]
+        with (
+            patch("modules.peck_ai.get_sqb_today", return_value=sqb_result) as schedule,
+            patch("modules.peck_ai.get_vehicle_br", side_effect=vehicles) as vehicle,
+        ):
+            async with self.cog.inference:
+                self.assertIn("12.0", await self.ask("what BR is SQB at currently?"))
+                self.assertIn("12.0", await self.ask("what's the current SQB BR?"))
+                self.assertIn("12.0", await self.ask("Realistic Squadron Battles"))
+                self.assertIn("Air: RB **13.0**", await self.ask("What BR is the F-2 Premium from Japan"))
+                self.assertIn("Ground: RB **12.0**", await self.ask("what BR is the BMP-T"))
         self.ai.answer.assert_not_awaited()
-        self.assertEqual(self.ai._call_tool.await_count, 5)
+        self.assertEqual(schedule.await_args_list, [call(timezone="UTC+02:00")] * 3)
+        wiki_session = vehicle.await_args.args[0]
+        self.assertEqual(vehicle.await_args_list, [
+            call(wiki_session, "F-2 Premium from Japan"), call(wiki_session, "BMP-T"),
+        ])
 
     async def test_squadron_position_uses_overall_rank(self):
-        self.ai._call_tool = AsyncMock(return_value={"status": "ok", "rank": 234, "rating": 15144})
-        for question in (
-            "What is our squadron leaderboard position?",
-            "I want to know on the squadron leaderboard on warthunder, where our squadron is placed",
-            "Where do we rank on the SQB leaderboard?",
-        ):
-            with self.subTest(question=question):
-                reply = await self.ask(question)
-                self.assertIn("**#234**", reply)
-                self.assertIn("**15,144**", reply)
-                self.assertIn("clansleaderboard", reply)
-                self.ai._call_tool.assert_awaited_with({"name": "get_sqb_rank", "arguments": "{}"}, None)
+        result = {"status": "ok", "rank": 234, "rating": 15144}
+        with patch("modules.peck_ai.get_sqb_rank", return_value=result) as rank:
+            for question in (
+                "What is our squadron leaderboard position?",
+                "I want to know on the squadron leaderboard on warthunder, where our squadron is placed",
+                "Where do we rank on the SQB leaderboard?",
+            ):
+                with self.subTest(question=question):
+                    reply = await self.ask(question)
+                    self.assertIn("**#234**", reply)
+                    self.assertIn("**15,144**", reply)
+                    self.assertIn("clansleaderboard", reply)
+        self.assertEqual(rank.await_args_list, [call()] * 3)
         self.ai.answer.assert_not_awaited()
 
     async def test_rank_lookup_distinguishes_no_match_from_upstream_failure(self):
-        self.ai._call_tool = AsyncMock(side_effect=[{"status": "not_found"}, {"status": "unavailable"}])
-        self.assertIn("first 1,000 places", await self.ask("What is PECK's rank?"))
-        self.assertIn("couldn’t verify", await self.ask("What is PECK's rank?"))
+        results = [{"status": "not_found"}, {"status": "unavailable"}]
+        with patch("modules.peck_ai.get_sqb_rank", side_effect=results):
+            self.assertIn("first 1,000 places", await self.ask("What is PECK's rank?"))
+            self.assertIn("couldn’t verify", await self.ask("What is PECK's rank?"))
 
     async def test_member_ratings_keep_literal_player_names(self):
-        self.ai._call_tool = AsyncMock(return_value={"status": "ok", "members": [
+        result = {"status": "ok", "members": [
             {"name": "__Fantomas", "sqb_rating": 1384},
             {"name": "Mini_Phoenix", "sqb_rating": 1378},
             {"name": "Spetsnaz_GRU_", "sqb_rating": 1005},
-        ]})
-        reply = await self.ask("Who has the top 3 SQB ratings in PECK?")
+        ]}
+        with patch("modules.peck_ai.get_sqb_leaderboard", return_value=result) as leaderboard:
+            reply = await self.ask("Who has the top 3 SQB ratings in PECK?")
         self.assertEqual(reply.splitlines()[1:4], [
             r"1. \_\_Fantomas — 1,384",
             r"2. Mini\_Phoenix — 1,378",
             r"3. Spetsnaz\_GRU\_ — 1,005",
         ])
-        self.ai._call_tool.assert_awaited_once_with({"name": "get_sqb_leaderboard", "arguments": '{"limit": 3}'}, None)
+        leaderboard.assert_awaited_once_with(3)
         self.ai.answer.assert_not_awaited()
 
     async def test_request_failure_is_not_vehicle_disambiguation(self):
-        class OfflineSession:
-            def get(self, *_args, **_kwargs):
-                raise aiohttp.ClientConnectionError
-
-            async def close(self):
-                pass
-
-        with patch("modules.peck_ai.aiohttp.ClientSession", return_value=OfflineSession()), self.assertLogs("modules.peck_ai", "WARNING") as logs:
-            self.assertEqual(await self.ask("what BR is the BMP-T"), DATA_API_ERROR)
-        self.assertIn("/v1/vehicles/br", logs.output[0])
+        with patch("modules.peck_ai.get_vehicle_br", return_value={"status": "unavailable"}):
+            reply = await self.ask("what BR is the BMP-T")
+        self.assertIn("couldn’t look up", reply)
+        self.assertIn("War Thunder Wiki", reply)
 
     async def test_general_chat_has_no_per_user_quota(self):
         for _ in range(5):
@@ -148,21 +149,56 @@ class DiscordLookupTests(unittest.IsolatedAsyncioTestCase):
         self.ai.answer.assert_not_awaited()
         self.assertEqual(await self.ask("Hello again!"), "General chat")
 
-    async def test_cog_load_does_not_wait_for_health_and_unload_cancels_it(self):
+    async def test_cog_load_starts_catalog_refresh_and_unload_cancels_it(self):
         started = asyncio.Event()
         cancelled = asyncio.Event()
 
-        async def check_data_service():
+        async def maintain(session):
             started.set()
             try:
                 await asyncio.Future()
             finally:
+                self.assertFalse(session.closed)
                 cancelled.set()
 
-        self.ai.check_data_service = check_data_service
-        await asyncio.wait_for(self.cog.cog_load(), timeout=1)
-        self.addAsyncCleanup(self.cog.cog_unload)
-        await asyncio.wait_for(started.wait(), timeout=1)
-        self.assertFalse(cancelled.is_set())
-        await self.cog.cog_unload()
+        with patch("modules.peck_ai.maintain_vehicle_catalog", side_effect=maintain) as refresh:
+            await asyncio.wait_for(self.cog.cog_load(), timeout=1)
+            await asyncio.wait_for(started.wait(), timeout=1)
+            refresh.assert_awaited_once()
+            self.assertFalse(cancelled.is_set())
+            session = refresh.await_args.args[0]
+            await self.cog.cog_unload()
         self.assertTrue(cancelled.is_set())
+        self.assertTrue(session.closed)
+
+
+class AirbotToolTests(unittest.IsolatedAsyncioTestCase):
+    async def test_airbot_tool_call_uses_local_lookup(self):
+        ai = PeckAI("http://127.0.0.1:1234/v1", "unused")
+        self.addAsyncCleanup(ai.close)
+        session = Mock(post=Mock(return_value=MagicMock()), close=AsyncMock())
+        lookup_result = {"status": "ok", "rank": 234, "rating": 15144}
+        completions = [
+            {"choices": [{"message": {"tool_calls": [{
+                "id": "rank-1", "type": "function",
+                "function": {"name": "get_sqb_rank", "arguments": "{}"},
+            }]}}]},
+            {"choices": [{"message": {"content": "PECK is at rank 234."}, "finish_reason": "stop"}]},
+        ]
+        with (
+            patch("modules.peck_ai.aiohttp.ClientSession", return_value=session),
+            patch("modules.peck_ai._json_object", side_effect=completions),
+            patch("modules.peck_ai.get_sqb_rank", return_value=lookup_result) as rank,
+        ):
+            self.assertEqual(await ai.answer("Where does our squadron stand?"), "PECK is at rank 234.")
+
+        rank.assert_awaited_once_with()
+        self.assertEqual([request.args[0] for request in session.post.call_args_list], [
+            "http://127.0.0.1:1234/v1/chat/completions",
+            "http://127.0.0.1:1234/v1/chat/completions",
+        ])
+        session.get.assert_not_called()
+        tool_message = session.post.call_args.kwargs["json"]["messages"][-1]
+        self.assertEqual(tool_message["role"], "tool")
+        self.assertEqual(tool_message["tool_call_id"], "rank-1")
+        self.assertEqual(json.loads(tool_message["content"]), lookup_result)

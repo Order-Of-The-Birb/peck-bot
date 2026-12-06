@@ -1,6 +1,7 @@
 from __future__ import annotations
 import logging, requests, re
 from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from bs4 import BeautifulSoup
 from json import loads
 from time import monotonic, sleep
@@ -127,11 +128,19 @@ class SQBData:
 		self.type = content.get("type")
 		self.astat = self._astat(content.get("astat"))
 	@classmethod
-	def fetch_data(cls) -> SQBData | None:
+	def fetch_data(cls, *, stop_event: Event | None = None) -> SQBData | None:
 		"""Return a match, or None after a complete search; raise on lookup failure."""
+		def wait_or_stop(delay:float = 0) -> None:
+			if stop_event is not None:
+				if stop_event.wait(delay):
+					raise SQBLookupError("SQB lookup was cancelled")
+			elif delay:
+				sleep(delay)
+
 		def checkPage(pagenum:int):
 			retry_sleep_remaining = 5.0 # Total retry sleep budget for this page.
 			for attempt in range(3):
+				wait_or_stop()
 				try:
 					with requests.get(f"https://warthunder.com/en/community/getclansleaderboard/dif/_hist/page/{pagenum}/sort/dr_era5", timeout=(5, 15)) as response:
 						if response.status_code != 429:
@@ -148,8 +157,7 @@ class SQBData:
 				if delay > retry_sleep_remaining:
 					raise _SQBRateLimitError(f"Leaderboard page {pagenum} requested a retry delay beyond its remaining sleep budget")
 				retry_sleep_remaining -= delay
-				if delay > 0:
-					sleep(delay)
+				wait_or_stop(delay)
 			if not isinstance(data, dict) or data.get("status") != "ok" or not isinstance(data.get("data"), list):
 				raise SQBLookupError(f"Leaderboard page {pagenum} returned an unsuccessful or invalid response")
 			# A later match is usable; malformed rows make a negative result inconclusive.
@@ -177,6 +185,7 @@ class SQBData:
 		page_count = SQB_RANK_SEARCH_LIMIT // 20
 		with ThreadPoolExecutor(max_workers=5) as executor:
 			for pagenum in range(1, page_count + 1, 5):
+				wait_or_stop()
 				pages = {page: executor.submit(checkPage, page) for page in range(pagenum, min(pagenum + 5, page_count + 1))}
 				obj = None
 				for page, future in pages.items():
@@ -188,13 +197,14 @@ class SQBData:
 						errors.append((page, error))
 						if isinstance(error, _SQBRateLimitError):
 							rate_limit_error = error
+				wait_or_stop()
 				if obj is not None:
 					return obj
 				# A match in this batch wins; otherwise respect the endpoint's backoff.
 				if rate_limit_error is not None:
 					break
 				if pagenum + 5 <= page_count:
-					sleep(0.5)
+					wait_or_stop(0.5)
 		if errors:
 			raise SQBLookupError(f"SQB lookup was incomplete; leaderboard pages failed: {', '.join(str(page) for page, _ in errors)}") from (rate_limit_error or errors[0][1])
 		return None

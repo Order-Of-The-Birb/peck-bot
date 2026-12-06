@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from threading import Event
 from time import monotonic
 
 import aiohttp
@@ -22,8 +23,12 @@ logger = logging.getLogger(__name__)
 
 async def _refresh_sqb_rank() -> dict:
 	global _rank_expires
+	stop_event = Event()
 	try:
-		data = await asyncio.to_thread(SQBData.fetch_data)
+		data = await asyncio.to_thread(SQBData.fetch_data, stop_event=stop_event)
+	except asyncio.CancelledError:
+		stop_event.set()
+		raise
 	except SQBLookupError as error:
 		logger.warning("Could not refresh the PECK squadron ranking: %s", error)
 		_rank_expires = monotonic() + _RANK_FAILURE_TTL
@@ -53,6 +58,13 @@ async def get_sqb_rank() -> dict:
 		return {"status": "unavailable", "source_url": SQB_RANK_SOURCE_URL}
 
 
+async def stop_sqb_rank_refresh() -> None:
+	refresh = _rank_refresh
+	if refresh is not None and not refresh.done():
+		refresh.cancel()
+		await asyncio.gather(refresh, return_exceptions=True)
+
+
 async def get_sqb_leaderboard(limit: int) -> dict:
 	if type(limit) is not int or not 1 <= limit <= 10:
 		return {"status": "invalid_query"}
@@ -68,7 +80,7 @@ async def get_sqb_leaderboard(limit: int) -> dict:
 						return {"status": "unavailable"}
 					body.extend(chunk)
 		with_ratings = []
-		for row in squadron_member_rows(body.decode("utf-8")):
+		for row in await asyncio.to_thread(squadron_member_rows, body.decode("utf-8")):
 			name, rating = row[1], int(row[2])
 			if 0 < len(name) <= 100 and rating > 0:
 				with_ratings.append({"name": name, "sqb_rating": rating})
