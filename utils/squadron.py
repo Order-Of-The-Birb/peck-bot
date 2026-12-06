@@ -5,6 +5,8 @@ from urllib.parse import quote
 from bs4 import BeautifulSoup
 
 PECK_SQUADRON_NAME = "Order Of The Birb"
+SQB_RANK_SOURCE_URL = "https://warthunder.com/en/community/clansleaderboard/page/1/?type=hist"
+SQB_RANK_SEARCH_LIMIT = 1000
 _MEMBER_COLUMNS = 6
 
 

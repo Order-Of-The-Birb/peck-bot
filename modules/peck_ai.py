@@ -7,6 +7,7 @@ from os import getenv
 from urllib.parse import urlsplit
 
 import aiohttp
+from discord.utils import escape_markdown
 
 from modules.peck_lookup import DATA_API_ERROR, Lookup, format_lookup
 
@@ -20,7 +21,10 @@ class PeckAIError(Exception):
 
 _SYSTEM = """You are Peck Bot in the PECK War Thunder Discord. Reply briefly.
 Use get_sqb_today for current Squadron Battles dates, play windows, and BR caps.
-Use get_sqb_leaderboard for PECK's public Squadron Battles leaderboard.
+Use get_sqb_rank for PECK's overall position among squadrons in Realistic Squadron Battles.
+Use get_sqb_leaderboard for individual players' ratings within PECK. For a member list, use
+a Discord numbered list and copy each discord_name exactly, including its backslashes.
+When the squadron rank is unavailable, tell the user and link to the squadron leaderboard.
 Use get_vehicle_br for vehicle battle ratings, even when you think you know the answer.
 Use the returned facts only. Say when information is unavailable and ask for clarification
 if a vehicle lookup is ambiguous. Distinguish the SQB BR cap from a vehicle's BR or research rank.
@@ -57,8 +61,16 @@ _TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "get_sqb_rank",
+            "description": "Look up PECK's overall War Thunder Realistic Squadron Battles rank and rating among squadrons.",
+            "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "get_sqb_leaderboard",
-            "description": "Look up PECK's top players by public Squadron Battles rating (default 8, max 10).",
+            "description": "Look up individual players ranked within PECK by Squadron Battles rating (default 8, max 10).",
             "parameters": {
                 "type": "object",
                 "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 10}},
@@ -156,6 +168,8 @@ class PeckAI:
 
     async def answer_lookup(self, lookup: Lookup, *, default_timezone: str | int | None = None) -> str:
         arguments = {"vehicle": lookup.vehicle} if lookup.vehicle is not None else {}
+        if lookup.limit is not None:
+            arguments["limit"] = lookup.limit
         result = await self._call_tool(
             {"name": lookup.tool, "arguments": json.dumps(arguments)}, default_timezone,
         )
@@ -217,6 +231,11 @@ class PeckAI:
                 result = await self._call_tool(call["function"], default_timezone)
                 if result.get("status") == "data_api_unavailable":
                     return DATA_API_ERROR
+                if call["function"]["name"] == "get_sqb_leaderboard" and result.get("status") == "ok":
+                    result = {**result, "members": [
+                        {**member, "discord_name": escape_markdown(member["name"], ignore_links=False)}
+                        for member in result["members"]
+                    ]}
                 messages.append({
                     "role": "tool", "tool_call_id": call["id"],
                     "content": json.dumps(result, ensure_ascii=False),
@@ -242,6 +261,10 @@ class PeckAI:
             if not isinstance(timezone, str) or not 0 < len(timezone.strip()) <= 64:
                 return {"status": "invalid_timezone"}
             path, params = "/v1/sqb/today", {"timezone": timezone.strip()}
+        elif function["name"] == "get_sqb_rank":
+            if arguments:
+                return {"status": "invalid_arguments"}
+            path, params = "/v1/sqb/rank", {}
         elif function["name"] == "get_sqb_leaderboard":
             limit = arguments.get("limit", 8)
             if arguments.keys() - {"limit"} or type(limit) is not int or not 1 <= limit <= 10:

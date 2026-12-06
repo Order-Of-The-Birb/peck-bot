@@ -1,12 +1,56 @@
-"""Read the public PECK squadron's top Squadron Battles ratings."""
+"""Read PECK's public Squadron Battles rank and member ratings."""
+
+import asyncio
+import logging
+from time import monotonic
 
 import aiohttp
 
-from utils.squadron import PECK_SQUADRON_NAME, squadron_member_rows, squadron_url
+from utils.squadron import PECK_SQUADRON_NAME, SQB_RANK_SOURCE_URL, squadron_member_rows, squadron_url
+from utils.wt import SQBData, SQBLookupError
 
 _SOURCE = squadron_url(PECK_SQUADRON_NAME)
 _TIMEOUT = aiohttp.ClientTimeout(total=7, connect=4)
 _MAX_BODY = 1024 * 1024
+_RANK_WAIT = 12
+_RANK_TTL = 120
+_RANK_FAILURE_TTL = 30
+_rank_refresh: asyncio.Task[dict] | None = None
+_rank_expires = 0.0
+logger = logging.getLogger(__name__)
+
+
+async def _refresh_sqb_rank() -> dict:
+	global _rank_expires
+	try:
+		data = await asyncio.to_thread(SQBData.fetch_data)
+	except SQBLookupError as error:
+		logger.warning("Could not refresh the PECK squadron ranking: %s", error)
+		_rank_expires = monotonic() + _RANK_FAILURE_TTL
+		return {"status": "unavailable", "source_url": SQB_RANK_SOURCE_URL}
+	_rank_expires = monotonic() + _RANK_TTL
+	if data is None:
+		return {"status": "not_found", "source_url": SQB_RANK_SOURCE_URL}
+	return {
+		"status": "ok",
+		"rank": data.pos + 1,
+		"rating": data.astat.dr_era5,
+		"source_url": SQB_RANK_SOURCE_URL,
+	}
+
+
+async def get_sqb_rank() -> dict:
+	global _rank_refresh
+	if _rank_refresh is None or (
+		_rank_refresh.done() and (_rank_refresh.cancelled() or monotonic() >= _rank_expires)
+	):
+		_rank_refresh = asyncio.create_task(_refresh_sqb_rank())
+	# Concurrent requests share one search. A slow upstream can finish refreshing
+	# the cache after one request has reached its response deadline.
+	try:
+		return await asyncio.wait_for(asyncio.shield(_rank_refresh), timeout=_RANK_WAIT)
+	except TimeoutError:
+		return {"status": "unavailable", "source_url": SQB_RANK_SOURCE_URL}
 
 
 async def get_sqb_leaderboard(limit: int) -> dict:

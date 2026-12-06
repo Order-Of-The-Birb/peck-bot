@@ -18,7 +18,16 @@ class LookupTests(unittest.TestCase):
         vehicle = match_lookup("What's the battle rating of the F-2 Premium from Japan in Realistic Battles?")
         self.assertEqual(vehicle.vehicle, "F-2 Premium from Japan")
         self.assertEqual(vehicle.mode, "RB")
-        self.assertIsNone(match_lookup("Who has the top 3 SQB ratings in PECK?"))
+        for question in (
+            "Who has the top 3 SQB ratings in PECK?",
+            "Show PECK's top 3 players",
+            "Who are the top 3 players in PECK?",
+        ):
+            with self.subTest(question=question):
+                members = match_lookup(question)
+                self.assertEqual(members.tool, "get_sqb_leaderboard")
+                self.assertEqual(members.limit, 3)
+        self.assertIsNone(match_lookup("Who are the top 3 players?"))
 
     def test_closed_sqb_queue_still_shows_cap_and_next_start(self):
         result = format_lookup(match_lookup("What BR is SQB at currently?"), {
@@ -47,7 +56,7 @@ class DiscordLookupTests(unittest.IsolatedAsyncioTestCase):
 
     async def ask(self, question):
         self.message.content = f"<@123>, {question}"
-        await self.cog.on_message(self.message)
+        await self.cog.handle_message(self.message)
         args = self.message.reply.await_args
         self.assertEqual(args.kwargs["allowed_mentions"].to_dict()["parse"], [])
         return args.args[0]
@@ -70,6 +79,41 @@ class DiscordLookupTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("Ground: RB **12.0**", await self.ask("what BR is the BMP-T"))
         self.ai.answer.assert_not_awaited()
         self.assertEqual(self.ai._call_tool.await_count, 5)
+
+    async def test_squadron_position_uses_overall_rank(self):
+        self.ai._call_tool = AsyncMock(return_value={"status": "ok", "rank": 234, "rating": 15144})
+        for question in (
+            "What is our squadron leaderboard position?",
+            "I want to know on the squadron leaderboard on warthunder, where our squadron is placed",
+            "Where do we rank on the SQB leaderboard?",
+        ):
+            with self.subTest(question=question):
+                reply = await self.ask(question)
+                self.assertIn("**#234**", reply)
+                self.assertIn("**15,144**", reply)
+                self.assertIn("clansleaderboard", reply)
+                self.ai._call_tool.assert_awaited_with({"name": "get_sqb_rank", "arguments": "{}"}, None)
+        self.ai.answer.assert_not_awaited()
+
+    async def test_rank_lookup_distinguishes_no_match_from_upstream_failure(self):
+        self.ai._call_tool = AsyncMock(side_effect=[{"status": "not_found"}, {"status": "unavailable"}])
+        self.assertIn("first 1,000 places", await self.ask("What is PECK's rank?"))
+        self.assertIn("couldn’t verify", await self.ask("What is PECK's rank?"))
+
+    async def test_member_ratings_keep_literal_player_names(self):
+        self.ai._call_tool = AsyncMock(return_value={"status": "ok", "members": [
+            {"name": "__Fantomas", "sqb_rating": 1384},
+            {"name": "Mini_Phoenix", "sqb_rating": 1378},
+            {"name": "Spetsnaz_GRU_", "sqb_rating": 1005},
+        ]})
+        reply = await self.ask("Who has the top 3 SQB ratings in PECK?")
+        self.assertEqual(reply.splitlines()[1:4], [
+            r"1. \_\_Fantomas — 1,384",
+            r"2. Mini\_Phoenix — 1,378",
+            r"3. Spetsnaz\_GRU\_ — 1,005",
+        ])
+        self.ai._call_tool.assert_awaited_once_with({"name": "get_sqb_leaderboard", "arguments": '{"limit": 3}'}, None)
+        self.ai.answer.assert_not_awaited()
 
     async def test_request_failure_is_not_vehicle_disambiguation(self):
         class OfflineSession:

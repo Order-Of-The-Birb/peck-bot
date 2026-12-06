@@ -7,7 +7,7 @@ from typing import Annotated
 import aiohttp
 from fastapi import FastAPI, HTTPException, Query, Request
 
-from modules.peck_leaderboard import get_sqb_leaderboard
+from modules.peck_leaderboard import get_sqb_leaderboard, get_sqb_rank
 from modules.peck_sqb import get_sqb_today
 from modules.peck_vehicles import get_vehicle_br, maintain_vehicle_catalog
 
@@ -49,6 +49,11 @@ async def vehicle_br(request: Request, vehicle: Annotated[str, Query(min_length=
 @app.get("/v1/sqb/leaderboard")
 async def sqb_leaderboard(limit: Annotated[int, Query(ge=1, le=10)] = 8) -> dict:
     return await get_sqb_leaderboard(limit)
+
+
+@app.get("/v1/sqb/rank")
+async def sqb_rank() -> dict:
+    return await get_sqb_rank()
 
 
 if __name__ == "__main__":

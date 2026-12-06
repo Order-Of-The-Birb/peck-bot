@@ -16,7 +16,7 @@ if __name__ == "__main__":
 	sys_path.append(path.abspath(path.join(path.dirname(__file__), '..')))
 from utils.time import discord_timestamp, sqb_brackets, timestampTypes
 from utils.generic import httperror
-from utils.squadron import squadron_member_rows, squadron_url
+from utils.squadron import SQB_RANK_SEARCH_LIMIT, squadron_member_rows, squadron_url
 from utils.sqb import SQB_SCHEDULE_HEADERS, SQB_SCHEDULE_TTL, SQB_SCHEDULE_URL, parse_sqb_season, sqbBracket
 from utils.resources import browser_slot
 if TYPE_CHECKING:
@@ -159,11 +159,14 @@ class SQBData:
 					invalid_squadron = True
 					continue
 				if squadron["_id"] == 1061551:
-					if type(squadron.get("pos")) is not int or not all(isinstance(squadron.get(key), str) for key in ("tag", "name")):
+					position = squadron.get("pos")
+					if (type(position) is not int or not 0 <= position < SQB_RANK_SEARCH_LIMIT
+							or not all(isinstance(squadron.get(key), str) for key in ("tag", "name"))):
 						raise SQBLookupError(f"Leaderboard page {pagenum} contained invalid squadron details")
 					stats = squadron.get("astat")
-					stat_keys = ("dr_era5_hist", "deaths_hist", "gkills_hist", "battles_hist", "akills_hist")
-					if not isinstance(stats, dict) or any(type(stats.get(key, 0)) is not int for key in stat_keys):
+					stat_keys = ("deaths_hist", "gkills_hist", "battles_hist", "akills_hist")
+					rating = stats.get("dr_era5_hist") if isinstance(stats, dict) else None
+					if type(rating) is not int or rating < 0 or any(type(stats.get(key, 0)) is not int for key in stat_keys):
 						raise SQBLookupError(f"Leaderboard page {pagenum} contained invalid squadron statistics")
 					return cls(squadron, pagenum)
 			if invalid_squadron:
@@ -171,9 +174,10 @@ class SQBData:
 			return None
 		errors:list[tuple[int, Exception]] = []
 		rate_limit_error = None
+		page_count = SQB_RANK_SEARCH_LIMIT // 20
 		with ThreadPoolExecutor(max_workers=5) as executor:
-			for pagenum in range(1, 51, 5): # 20 places per page, five pages per batch
-				pages = {page: executor.submit(checkPage, page) for page in range(pagenum, pagenum+5)}
+			for pagenum in range(1, page_count + 1, 5):
+				pages = {page: executor.submit(checkPage, page) for page in range(pagenum, min(pagenum + 5, page_count + 1))}
 				obj = None
 				for page, future in pages.items():
 					try:
@@ -189,11 +193,11 @@ class SQBData:
 				# A match in this batch wins; otherwise respect the endpoint's backoff.
 				if rate_limit_error is not None:
 					break
-				if pagenum < 46:
+				if pagenum + 5 <= page_count:
 					sleep(0.5)
 		if errors:
 			raise SQBLookupError(f"SQB lookup was incomplete; leaderboard pages failed: {', '.join(str(page) for page, _ in errors)}") from (rate_limit_error or errors[0][1])
-		return None # Not found in the first 20*50=1000 places
+		return None
 class Squadron:
 	class Stats:
 		def __init__(self, air_kills:int, ground_kills:int, deaths:int, time:str):
