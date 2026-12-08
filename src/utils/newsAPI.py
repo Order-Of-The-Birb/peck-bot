@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-from asyncio import Task
-from collections.abc import Coroutine
 from datetime import datetime
-from typing import Any, Literal, NoReturn
+from typing import Literal
 
 from discord import Embed
 
@@ -22,7 +20,7 @@ class News:
 	tags:set[Literal["Event", "Development", "Video", "Shop", "Fixed", "eSport", "Market", "Special", "Warbonds", "Fair Play", "Update"]] # Attached tags
 	platforms:list[str] # Affected platforms
 	project:str # Game (100% of the time War Thunder with different version numbers)
-	type:Literal["news", "changelog"] # Article Type
+	type:Literal["news", "changelog", "forum"] # Article Type
 	created:datetime # Article Creation Time
 	importance:NewsModel.ImportanceLevel
 	class Image:
@@ -62,18 +60,16 @@ class News:
 				value = ", ".join(self.tags),
 				inline = False
 			)
-		embed.set_image(url = self.images[0].src)
+		if self.images:
+			embed.set_image(url = self.images[0].src)
 		embed.set_footer(
 			text = f"News provided by PECK bot • {self.created.strftime("%A, %B %d, %Y")}",
 			icon_url = Client.PECK_SERVER_ICON
 		)
 		return embed
 
-_runtime: Task
-async def runtime() -> Coroutine[Any, Any, NoReturn]:
+
+async def runtime() -> None:
+	await Client.BOT.wait_until_ready()
 	async for news in news_ws():
 		Client.BOT.dispatch("newsapi_post", News(news))
-
-def setup():
-	global _runtime
-	_runtime = Client.BOT.loop.create_task(runtime, name = "NewsAPI")

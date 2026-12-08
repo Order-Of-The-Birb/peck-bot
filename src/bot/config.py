@@ -1,17 +1,17 @@
 import asyncio
+import json
+import logging
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from enum import Enum, auto
-from json import dump as dump_json_fp
-from json import load as load_json_fp
 from os import getenv
 from pathlib import Path
 from random import choice
+from tempfile import NamedTemporaryFile
+from threading import Lock
 from typing import Annotated, Literal, overload
-from urllib.parse import quote_plus
 
-import anyio
 import discord
 from aiohttp import ClientResponseError
 from typing_extensions import Doc
@@ -42,21 +42,33 @@ class Roles(Enum):
 	APPLICANT = auto()
 	COMMON = auto()
 class Categories(Enum):
+	CLIPS = auto()
 	SQUAD_VC = auto()
 
 _CACHE: dict[int, GuildConfig] = {}
+_CONFIG_LOCK = Lock()
+_logger = logging.getLogger(__name__)
+
+
+def _write_config(path: Path, data: dict) -> None:
+	"""Replace the file only after the complete configuration is on disk."""
+	file = NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
+	temp = Path(file.name)
+	try:
+		with file:
+			json.dump(data, file, indent=4)
+			file.write("\n")
+		temp.replace(path)
+	finally:
+		temp.unlink(missing_ok=True)
+
+
 class GuildConfig:
 	class _Management:
 		squadron_id: int
 
-		@classmethod
-		async def login(cls, squadron_id: int | None):
-			if squadron_id is None:
-				return None
-
-			self = cls()
+		def __init__(self, squadron_id: int):
 			self.squadron_id = squadron_id
-			return self
 
 		@dataclass(slots = True, frozen = True)
 		class Entry:
@@ -149,7 +161,7 @@ class GuildConfig:
 				users = []
 				try:
 					while True:
-						async with Network.get(f"{_MANAGEMENT_URL}/api/v1/users?search = {user}&page = {i}") as r:
+						async with Network.get(f"{_MANAGEMENT_URL}/api/v1/users", params={"search": user, "page": i}) as r:
 							r.raise_for_status()
 							data = (await r.json())["data"]
 						if data == []:
@@ -211,83 +223,66 @@ class GuildConfig:
 			if status is not None:
 				queries["status"] = status.value
 
-			link = f"{_MANAGEMENT_URL}/api/v1/users?{"&".join(f"{k} = {quote_plus(str(v))}" for k, v in queries.items())}"
-
-			async with Network.get(link) as r:
+			async with Network.get(f"{_MANAGEMENT_URL}/api/v1/users", params=queries) as r:
 				data = (await r.json())["data"]
 			for i, user in enumerate(data):
 				data[i] = GuildConfig._Management.Entry.from_dict(user)
 			return tuple(data)
 
-	__CONFIG_PATH: Path
-	__ID: int
-	__CHANNELS: dict[Channels, int]
-	__ROLES: dict[Roles, int|list[int]]
-	__CATEGORIES: dict[Categories, int]
-	__SQUADRON_ID: int | None
-	__MANAGEMENT: _Management | None
-
-	def __init__(self,
-		id: int,
-		channels: dict[Channels, int],
-		roles: dict[Roles, int|list[int]],
-		categories: dict[Categories, int],
-		squadron_id: int | None,
-		management: _Management | None,
-		config_path: Path
-	):
-		self.__ID = id
-		self.__CHANNELS = channels
-		self.__ROLES = roles
-		self.__CATEGORIES = categories
-		self.__SQUADRON_ID = squadron_id
-		self.__MANAGEMENT = management
-		self.__CONFIG_PATH = config_path
+	def __init__(self, guild_id: int, path: Path, data: dict):
+		self.__ID = guild_id
+		self.__CONFIG_PATH = path
+		self.__data = data
+		squadron_id = data.get("squadron")
+		self.__MANAGEMENT = self._Management(squadron_id) if squadron_id is not None else None
 
 	@classmethod
-	async def from_id(cls, guild_id: int | ext.Interaction | None, create: bool = False) -> "GuildConfig | None":
-		if guild_id is None:
-			return None
-		if isinstance(guild_id, ext.Interaction):
+	async def from_id(cls, guild_id: int | discord.Interaction | None, create: bool = False) -> "GuildConfig | None":
+		if isinstance(guild_id, discord.Interaction):
 			guild_id = guild_id.guild_id
+		if guild_id is None or Client.BOT.get_guild(guild_id) is None:
+			return None
 		if guild_id in _CACHE:
 			return _CACHE[guild_id]
+		return await asyncio.to_thread(cls._load, guild_id, create)
 
-		path = GUILDS / f"{guild_id}.json"
-		if not path.exists():
-			if create:
-				path.touch(0o600)
-				async with await anyio.open_file(path, "w") as file:
-					file.write(r"{}")
-				return await cls.from_id(guild_id)
-			return None
-		if Client.BOT.get_guild(guild_id) is None:
-			path.unlink()
-			return None # Bot is no longer in the given guild
-
-		async with await anyio.open_file(path, "r") as file:
-			config:dict[str, dict] = await asyncio.to_thread(load_json_fp, file)
-
-		_CACHE[guild_id] = config
-		return cls(
-			id = guild_id,
-			channels = config.get("channels", {}),
-			roles = config.get("roles", {}),
-			categories = config.get("categories", {}),
-			squadron_id = config.get("squadron"),
-			management = await cls._Management.login(config.get("squadron")),
-			config_path = path
-		)
+	@classmethod
+	def _load(cls, guild_id: int, create: bool) -> "GuildConfig | None":
+		with _CONFIG_LOCK:
+			if guild_id in _CACHE:
+				return _CACHE[guild_id]
+			path = GUILDS / f"{guild_id}.json"
+			try:
+				text = path.read_text(encoding="utf-8")
+			except FileNotFoundError:
+				if not create:
+					return None
+				path.parent.mkdir(parents=True, exist_ok=True)
+				text = ""
+			if text:
+				data = json.loads(text)
+				if not isinstance(data, dict):
+					raise ValueError(f"Expected a JSON object in {path.name}")
+			else:
+				# Earlier versions could leave a new configuration empty.
+				data = {}
+				_write_config(path, data)
+			config = cls(guild_id, path, data)
+			_CACHE[guild_id] = config
+			return config
 
 	@staticmethod
 	async def guilds() -> AsyncIterator[GuildConfig]:
-		for path in GUILDS.iterdir():
-			if path.name in ["example.json",".gitignore"]:
+		for path in GUILDS.glob("*.json"):
+			if not path.stem.isdecimal():
 				continue
-			config = await GuildConfig.from_id(int(path.name.removesuffix(".json")))
-			if config is None:
+			try:
+				config = await GuildConfig.from_id(int(path.stem))
+			except (OSError, ValueError):
+				_logger.exception("Could not read guild configuration %s", path.name)
 				continue
-			yield config
+			if config is not None:
+				yield config
 
 	#region Get
 	@overload
@@ -302,35 +297,21 @@ class GuildConfig:
 	def get(self, value: Literal[Channels.WTNEWS, Channels.CLIPS]) -> ext.ForumChannel | None: ...
 	def get(self, value: Roles|Channels|Categories):
 		if isinstance(value, Channels):
-			if value not in self.__CHANNELS:
+			channel_id = self.__data.get("channels", {}).get(value.name)
+			if channel_id is None:
 				return None
-
-			channel = Client.BOT.get_channel(self.__CHANNELS[value])
-			if channel is None:
-				return None
-
+			channel = self.guild.get_channel(channel_id)
 			if isinstance(channel, discord.ForumChannel):
 				channel.__class__ = ext.ForumChannel
 			return channel
-		elif isinstance(value, Categories):
-			if value not in self.__CATEGORIES:
-				return
-
-			for categ in self.guild.categories:
-				if categ.id != self.__CATEGORIES[value]:
-					continue
-				return categ
-		elif isinstance(value, Roles):
-			if value not in self.__ROLES:
-				return None
-
-			if value == Roles.COMMON:
-				if Roles.COMMON in self.__ROLES:
-					guild = self.guild
-					return tuple([guild.get_role(role) for role in self.__ROLES[Roles.COMMON]])
-				return ()
-			return self.guild.get_role(self.__ROLES[value])
-		return None
+		if isinstance(value, Categories):
+			category_id = self.__data.get("categories", {}).get(value.name)
+			return self.guild.get_channel(category_id) if category_id is not None else None
+		roles = self.__data.get("roles", {})
+		if value == Roles.COMMON:
+			return tuple(role for role_id in roles.get(value.name, []) if (role := self.guild.get_role(role_id)))
+		role_id = roles.get(value.name)
+		return self.guild.get_role(role_id) if role_id is not None else None
 	#endregion
 
 	@property
@@ -338,26 +319,22 @@ class GuildConfig:
 		return Client.BOT.get_guild(self.__ID)
 	@property
 	def squadron(self) -> int | None:
-		return self.__SQUADRON_ID
+		return self.__data.get("squadron")
 	@property
-	def management(self) -> _Management:
+	def management(self) -> _Management | None:
 		return self.__MANAGEMENT
 
 	async def create_missing_tags_wtnews(self):
-		ch = self.get(Channels.WTNEWS)
-		available_tags = []
-		required = ["Event", "Development", "Video", "Shop", "Fixed", "eSport", "Market", "Special", "Warbonds", "Fair Play", "Update"]
-		for tag in ch.available_tags:
-			if tag in required:
-				available_tags.append(tag.name)
-
-		for tag in required:
-			if tag not in available_tags:
-				ch.create_tag(
-					name = tag,
-					moderated = True,
-					reason = "Missing News channel tag"
-				)
+		channel = self.get(Channels.WTNEWS)
+		tags = list(channel.available_tags)
+		existing = {tag.name for tag in tags}
+		required = ("Event", "Development", "Video", "Shop", "Fixed", "eSport", "Market", "Special", "Warbonds", "Fair Play", "Update")
+		missing = [discord.ForumTag(name=name, moderated=True) for name in required if name not in existing]
+		# Discord allows up to 20 tags in a forum.
+		additions = missing[:max(0, 20 - len(tags))]
+		if additions:
+			channel = await channel.edit(available_tags=tags + additions, reason="Add missing news tags")
+		return channel.available_tags
 
 	async def random_propaganda(self):
 		channel = self.get(Channels.PROPAGANDA)
@@ -376,13 +353,20 @@ class GuildConfig:
 
 	async def set(
 		self,
-		key:Roles|Channels|Categories,
-		value:int|discord.TextChannel|discord.ForumChannel|discord.VoiceChannel|discord.CategoryChannel|discord.Role
+		key: Roles | Channels | Categories,
+		value: int | discord.abc.Snowflake | list[int | discord.Role],
 	):
-		if not isinstance(value, int):
-			value = value.id
-		async with await anyio.open_file(self.__CONFIG_PATH) as file:
-			content = await asyncio.to_thread(load_json_fp, file)
-		content[key.name] = value
-		async with await anyio.open_file(self.__CONFIG_PATH, "w") as file:
-			await asyncio.to_thread(dump_json_fp, content, file, indent=4)
+		if key == Roles.COMMON:
+			values = value if isinstance(value, list) else [value]
+			ids = [item if isinstance(item, int) else item.id for item in values]
+		else:
+			ids = value if isinstance(value, int) else value.id
+		section = {Channels: "channels", Roles: "roles", Categories: "categories"}[type(key)]
+		await asyncio.to_thread(self._set_value, section, key.name, ids)
+
+	def _set_value(self, section: str, key: str, value: int | list[int]):
+		with _CONFIG_LOCK:
+			updated = self.__data.copy()
+			updated[section] = {**updated.get(section, {}), key: value}
+			_write_config(self.__CONFIG_PATH, updated)
+			self.__data = updated

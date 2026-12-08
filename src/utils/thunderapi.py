@@ -37,7 +37,7 @@ async def news_ws() -> AsyncGenerator[NewsModel, NoReturn]:
 
 class replay:
 	@staticmethod
-	async def get(replay_id:str|int) -> Replay.ReplayModel: # TODO: Fix syntax errors regarding rename
+	async def get(replay_id:str|int) -> Replay.ReplayModel:
 		if isinstance(replay_id, str):
 			replay_id = int(replay_id, 16)
 		data = await _get_json(f"/v1/replay/{replay_id:016X}")
@@ -46,7 +46,7 @@ class replay:
 	async def meta(replay_id:str|int) -> Replay.MatchModel:
 		if isinstance(replay_id, str):
 			replay_id = int(replay_id, 16)
-		data = await _get_json(f"/v1/replay/{replay_id:016X}/meta")
+		data = await _get_json(f"/v1/replay/{replay_id:016X}/match")
 		return Replay.MatchModel.model_validate(data)
 	@staticmethod
 	async def results(replay_id:str|int) -> Replay.ResultsModel:
@@ -67,17 +67,19 @@ class user:
 		return data
 	@staticmethod
 	async def terse(*userids:int) -> dict[str, TerseModel]:
-		data = await _get_json(f"/v1/users/terse?{"&".join(f"id = {i}" for i in userids)}")
+		data = await _get_json("/v1/users/terse", params = [("id", uid) for uid in userids])
 		for k, v in dict(data).items():
 			data[k] = TerseModel.model_validate(v)
 		return data
 class clan:
 	@staticmethod
 	async def search(src: str, page: int = 0) -> list[ClanSearchModel]:
-		return tuple([ClanSearchModel.model_validate(i) for i in await _get_json(f"/v1/clans/search?clanName = {src}&clanTag = {src}&page = {page}")])
+		data = await _get_json("/v1/clans/search", params = {"clanName": src, "clanTag": src, "page": page})
+		return tuple(ClanSearchModel.model_validate(item) for item in data)
 	@staticmethod
 	async def clanLeaderboard(limit:int = 20, page: int = 0) -> list[ClanLeaderboardModel]:
-		return tuple([ClanLeaderboardModel.model_validate(i) for i in await _get_json(f"/v1/clans/leaderboard?limit = {limit}&page = {page}")])
+		data = await _get_json("/v1/clans/leaderboard", params = {"limit": limit, "page": page})
+		return tuple(ClanLeaderboardModel.model_validate(item) for item in data)
 	@staticmethod
 	async def leaderboardPos(clan:int) -> ClanLeaderboardModel:
 		return ClanLeaderboardModel.model_validate(await _get_json(f"/v1/clans/leaderboard/{clan}"))
@@ -99,7 +101,8 @@ class market:
 		return ItemModel.model_validate(await _get_json(f"/v1/market/{item_hash}"))
 	@staticmethod
 	async def src(name: str | None = None) -> tuple[ItemModel]:
-		return tuple([ItemModel.model_validate(i) for i in await _get_json(f"/v1/market/search{f"?name = {name}" if name is not None else ""}")])
+		data = await _get_json("/v1/market/search", params = {"name": name} if name is not None else {})
+		return tuple(ItemModel.model_validate(item) for item in data)
 	@staticmethod
 	async def orders(item_hash: str) -> OrdersModel:
 		return OrdersModel.model_validate(await _get_json(f"/v1/market/{item_hash}/orders"))

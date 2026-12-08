@@ -226,4 +226,5 @@ class genericButtons(discord.ui.View):
 async def setup(token: str):
 	global BOT
 	BOT = _Bot(command_prefix = '.pt ')
-	await BOT.start(token)
+	async with BOT:
+		await BOT.start(token)
