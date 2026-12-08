@@ -1,9 +1,11 @@
 import asyncio
 import logging
+import re
 
 import discord
 
 import bot.client as Client
+import bot.config as Config
 import bot.extensions as Shared
 
 logger = logging.getLogger(__name__)
@@ -28,6 +30,40 @@ async def get_clip_threads(channel: Shared.ForumChannel, user_id: int) -> tuple[
 		if vote_thread is not None and user_thread is not None:
 			break
 	return vote_thread, user_thread
+
+async def find_clip_channel(config: Config.GuildConfig, request: str) -> discord.Thread | discord.TextChannel | None:
+	text = request.casefold()
+	category = config.get(Config.Categories.CLIPS)
+	if isinstance(category, discord.CategoryChannel):
+		for channel in category.text_channels:
+			names = [channel.name, *(channel.topic or "").splitlines()]
+			if any(name.strip() and name.strip().casefold() in text for name in names):
+				return channel
+
+	forum = config.get(Config.Channels.CLIPS)
+	if not isinstance(forum, Shared.ForumChannel):
+		return None
+	threads = []
+	async for thread in forum.get_threads():
+		if thread.flags.pinned or not thread.name.isdecimal():
+			continue
+		member = config.guild.get_member(int(thread.name))
+		names = [thread.name]
+		if member is not None:
+			names.extend((member.name, member.display_name))
+		if any(re.search(rf"(?<!\w){re.escape(name.casefold())}(?!\w)", text) for name in names):
+			return thread
+		threads.append(thread)
+
+	for thread in threads:
+		try:
+			starter = thread.starter_message or await thread.fetch_message(thread.id)
+		except (discord.NotFound, discord.Forbidden):
+			continue
+		for line in starter.content.splitlines():
+			if line.startswith("- ") and (alias := line[2:].strip().casefold()) and alias in text:
+				return thread
+	return None
 
 async def count_votes(message: discord.Message) -> tuple[int, int]:
 	for_votes = 0

@@ -34,19 +34,19 @@ class Replay:
 		map: str
 		mapSettings: str
 		mapType: str
-		difficulty: Literal["arcade", "realistic", "simulator"]
+		difficulty: str
 		battleType: str
-		mode: str
-		gameVersion: int
-		weather: str
-		gameTypeName: str
-		killLimit: int
-		scoreLimit: int
-		timeLimit: int
-		startTime: int
-		playerCount: int
-		isLimitedAmmo: bool
-		isLimitedFuel: bool
+		mode: str | None = None
+		gameVersion: int | None = None
+		weather: str | None = None
+		gameTypeName: str | None = None
+		killLimit: int | None = None
+		scoreLimit: int | None = None
+		timeLimit: int | None = None
+		startTime: int | None = None
+		playerCount: int | None = None
+		isLimitedAmmo: bool | None = None
+		isLimitedFuel: bool | None = None
 
 	class ResultsModel(BaseModel):
 		class UserModel(BaseModel):
@@ -91,11 +91,11 @@ class Replay:
 						}
 					}]
 				)
-				maxBr: float = Field(description = "Maximum battle rating of the user's lineup", examples = [6.7, 8.0, 9.7])
+				maxBr: float | None = Field(default = None, description = "Maximum battle rating of the vehicles in the lineup.", examples = [6.7, 8.0, 9.7])
 			clanTag: str | None = Field(default = None, description = "Clan tag of the user, if applicable. Includes border", examples = ["┾PECK┿", ""])
-			userId: int
+			nickname: str
 			autosquad: bool = Field(description = "Whether the user was assigned into a squad automatically")
-			squadId: int = Field(description = "Squad ID of the user. Number is still generated if not in a squad. Looks like 4000+ are players playing alone", examples = [1001, 1002, 1000, 4096, 4097, 4098])
+			squadId: int | None = Field(default = None, description = "Squad ID from the replay.", examples = [1001, 1002, 1000, 4096, 4097, 4098])
 			stats: StatsModel
 			lineup: LineupModel
 
