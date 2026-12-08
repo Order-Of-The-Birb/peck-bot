@@ -62,7 +62,8 @@ def match_lookup(prompt: str) -> Lookup | None:
     question = " ".join(prompt.replace("’", "'").split()).rstrip("?.!")
     if any(pattern.fullmatch(question) for pattern in _RANK_QUESTIONS):
         return Lookup("get_sqb_rank")
-    if (members := _TOP_MEMBERS.fullmatch(question)) and (members["squadron"] or members["category"] or members["within"]):
+    members = _TOP_MEMBERS.fullmatch(question)
+    if members and (members["squadron"] or members["within"] or (members["category"] or "").lower() == "peck"):
         return Lookup("get_sqb_leaderboard", limit=int(members["limit"]) if members["limit"] else None)
     first, _, rest = question.partition("?")
     if any(pattern.fullmatch(first) for pattern in _SQB_QUESTIONS) and (

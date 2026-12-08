@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import ANY, MagicMock, patch
 
 from modules import peck_leaderboard
+from utils import wt
 from utils.wt import SQBData, SQBLookupError
 
 
@@ -96,8 +97,12 @@ class SquadronRankTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("rank", result)
 
     async def test_upstream_failure_is_cached_briefly_then_retried(self):
+        class ReloadedError(LookupError):
+            pass
+
         with (
-            patch.object(SQBData, "fetch_data", side_effect=[SQBLookupError("Failed page"), self.data]) as fetch,
+            patch.object(wt, "SQBLookupError", ReloadedError),
+            patch.object(SQBData, "fetch_data", side_effect=[ReloadedError("Failed page"), self.data]) as fetch,
             patch.object(peck_leaderboard, "monotonic", return_value=100.0) as clock,
             self.assertLogs(peck_leaderboard.logger, "WARNING"),
         ):

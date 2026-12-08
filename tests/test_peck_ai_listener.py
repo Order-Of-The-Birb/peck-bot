@@ -1,3 +1,4 @@
+import json
 import logging
 import unittest
 from types import SimpleNamespace
@@ -7,6 +8,7 @@ import discord
 
 from cogs.ai import PeckAICog
 from cogs.listeners import Listeners
+from modules.peck_lookup import Lookup, format_lookup
 from utils.bot import ChannelIDs
 
 
@@ -15,7 +17,7 @@ class DiscordReplyTests(unittest.IsolatedAsyncioTestCase):
         bot = SimpleNamespace(
             user=SimpleNamespace(id=123), botIDs=[123], peckServer=12,
             channelIDs={ChannelIDs.WTNEWS: 14}, db=SimpleNamespace(getByDID=lambda _: []),
-            logLevel=logging.WARNING, get_cog=Mock(),
+            logLevel=logging.WARNING, get_cog=Mock(), get_context=AsyncMock(return_value=SimpleNamespace(valid=False)),
         )
         self.ai = SimpleNamespace(answer=AsyncMock(return_value="Peckbot answers"))
         bot.get_cog.return_value = PeckAICog(bot, self.ai)
@@ -23,6 +25,10 @@ class DiscordReplyTests(unittest.IsolatedAsyncioTestCase):
         self.reference = discord.MessageReference(message_id=20, channel_id=15, guild_id=12)
         self.parent = Mock(spec=discord.Message)
         self.parent.author = bot.user
+        self.parent.content = format_lookup(Lookup("get_vehicle_br"), {
+            "status": "ambiguous",
+            "candidates": [{"vehicle": "F-2A"}, {"vehicle": "F-2A ADTW", "description": "Japan · Premium"}],
+        })
         self.message = SimpleNamespace(
             guild=SimpleNamespace(id=12),
             channel=SimpleNamespace(id=15, fetch_message=AsyncMock(), send=AsyncMock()),
@@ -35,21 +41,52 @@ class DiscordReplyTests(unittest.IsolatedAsyncioTestCase):
         self.reference.resolved = self.parent
         self.message.content = "Trevor, can you clarify?"
         await self.listeners.on_message(self.message)
-        self.ai.answer.assert_awaited_once_with(self.message.content, default_timezone=None)
+        self.assertEqual(json.loads(self.ai.answer.await_args.args[0]),
+                         {"previous_peck_reply": self.parent.content, "question": self.message.content})
         self.assertEqual(self.message.reply.await_args.args, ("Peckbot answers",))
         self.message.channel.fetch_message.assert_not_awaited()
         self.message.channel.send.assert_not_awaited()
 
     async def test_unresolved_reply_looks_up_the_original_once(self):
+        self.message.content = "The second one."
         self.message.channel.fetch_message.return_value = self.parent
         await self.listeners.on_message(self.message)
         self.message.channel.fetch_message.assert_awaited_once_with(20)
-        self.ai.answer.assert_awaited_once_with(self.message.content, default_timezone=None)
+        self.assertEqual(json.loads(self.ai.answer.await_args.args[0]), {
+            "previous_peck_reply": "Which vehicle did you mean: F-2A; F-2A ADTW (Japan · Premium)?",
+            "question": "The second one.",
+        })
 
-    async def test_explicit_mention_still_works_and_does_not_resolve_the_reply(self):
-        self.message.content = "  <@123>, Can you clarify?"
+    async def test_leading_mention_keeps_the_parent_and_limits_its_size(self):
+        self.message.content = "  <@!123>, The premium one."
+        self.parent.content = "X" * 2100
+        self.reference.resolved = self.parent
         await self.listeners.on_message(self.message)
-        self.ai.answer.assert_awaited_once_with("Can you clarify?", default_timezone=None)
+        self.assertEqual(json.loads(self.ai.answer.await_args.args[0]), {
+            "question": "The premium one.", "previous_peck_reply": "X" * 2000,
+        })
+        self.message.channel.fetch_message.assert_not_awaited()
+
+    async def test_explicit_mention_to_someone_else_excludes_their_message(self):
+        self.parent.author = SimpleNamespace(id=456)
+        self.reference.resolved = self.parent
+        self.message.content = "<@123> Hello"
+        await self.listeners.on_message(self.message)
+        self.ai.answer.assert_awaited_once_with("Hello", default_timezone=None)
+        self.message.channel.fetch_message.assert_not_awaited()
+
+    async def test_registered_command_in_a_reply_bypasses_ai(self):
+        self.message.content = ".pt help"
+        self.listeners.bot.get_context.return_value.valid = True
+        await self.listeners.on_message(self.message)
+        self.ai.answer.assert_not_awaited()
+        self.message.channel.fetch_message.assert_not_awaited()
+
+    async def test_mention_in_a_direct_lookup_does_not_fetch_the_parent(self):
+        self.message.content = "<@123> What BR is the F-16?"
+        self.ai.answer_lookup = AsyncMock(return_value="BR")
+        await self.listeners.on_message(self.message)
+        self.ai.answer_lookup.assert_awaited_once()
         self.message.channel.fetch_message.assert_not_awaited()
 
     async def test_reply_to_someone_else_does_not_trigger_ai(self):
@@ -79,3 +116,11 @@ class DiscordReplyTests(unittest.IsolatedAsyncioTestCase):
         await self.listeners.on_message(self.message)
         self.ai.answer.assert_not_awaited()
         self.message.reply.assert_not_awaited()
+
+    async def test_missing_parent_keeps_an_explicit_question(self):
+        self.message.content = "<@123> Hello"
+        self.message.channel.fetch_message.side_effect = discord.NotFound(
+            SimpleNamespace(status=404, reason="Not Found"), "Unknown Message"
+        )
+        await self.listeners.on_message(self.message)
+        self.ai.answer.assert_awaited_once_with("Hello", default_timezone=None)

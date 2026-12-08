@@ -4,6 +4,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, Mock, call, patch
 
+import discord
+
 from cogs.ai import PeckAICog
 from modules.peck_ai import PeckAI
 from modules.peck_lookup import format_lookup, match_lookup
@@ -26,7 +28,10 @@ class LookupTests(unittest.TestCase):
                 members = match_lookup(question)
                 self.assertEqual(members.tool, "get_sqb_leaderboard")
                 self.assertEqual(members.limit, 3)
-        self.assertIsNone(match_lookup("Who are the top 3 players?"))
+        for question in ("Who are the top 3 players?", "Who are the top 3 SQB players?", "Show top member ratings"):
+            with self.subTest(question=question):
+                self.assertIsNone(match_lookup(question))
+        self.assertEqual(match_lookup("Who are the top 3 PECK players?").limit, 3)
 
     def test_closed_sqb_queue_still_shows_cap_and_next_start(self):
         result = format_lookup(match_lookup("What BR is SQB at currently?"), {
@@ -51,6 +56,7 @@ class DiscordLookupTests(unittest.IsolatedAsyncioTestCase):
         self.message = SimpleNamespace(
             guild=SimpleNamespace(id=12), channel=SimpleNamespace(id=15),
             author=SimpleNamespace(id=9, bot=False), webhook_id=None, reply=AsyncMock(),
+            type=discord.MessageType.default, reference=None,
         )
 
     async def ask(self, question):
