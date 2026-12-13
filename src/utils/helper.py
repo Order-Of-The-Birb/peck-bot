@@ -43,9 +43,9 @@ async def find_clip_channel(config: Config.GuildConfig, request: str) -> discord
 	forum = config.get(Config.Channels.CLIPS)
 	if not isinstance(forum, Shared.ForumChannel):
 		return None
-	threads = []
-	async for thread in forum.get_threads():
-		if thread.flags.pinned or not thread.name.isdecimal():
+	threads: list[discord.Thread] = []
+	async for thread in forum.get_threads(exclude_pinned=True):
+		if not thread.name.isdecimal():
 			continue
 		member = config.guild.get_member(int(thread.name))
 		names = [thread.name]
@@ -55,10 +55,13 @@ async def find_clip_channel(config: Config.GuildConfig, request: str) -> discord
 			return thread
 		threads.append(thread)
 
+	# Check aliases only after ruling out a direct member match.
 	for thread in threads:
 		try:
+			# Discord gives a forum post and its starter message the same ID.
 			starter = thread.starter_message or await thread.fetch_message(thread.id)
-		except (discord.NotFound, discord.Forbidden):
+		except (discord.NotFound, discord.Forbidden) as exc:
+			logger.warning("Cannot read starter message for clip thread %s (HTTP %s)", thread.id, exc.status)
 			continue
 		for line in starter.content.splitlines():
 			if line.startswith("- ") and (alias := line[2:].strip().casefold()) and alias in text:
