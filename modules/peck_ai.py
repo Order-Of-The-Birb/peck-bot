@@ -264,8 +264,8 @@ class PeckAI:
         try:
             async with asyncio.timeout(18):
                 return await self._run_lookup(name, arguments, default_timezone)
-        except Exception as error:
-            logger.warning("War Thunder lookup %s failed (%s)", name, type(error).__name__)
+        except Exception:
+            logger.exception("War Thunder lookup %s failed", name)
             return {"status": "lookup_failed"}
 
     async def _run_lookup(self, name: str, arguments: dict, default_timezone: str | int | None) -> dict:

@@ -8,7 +8,7 @@ import discord
 
 from cogs.ai import PeckAICog
 from modules.peck_ai import PeckAI
-from modules.peck_lookup import format_lookup, match_lookup
+from modules.peck_lookup import LOOKUP_ERROR, format_lookup, match_lookup
 from utils.bot import ChannelIDs
 
 
@@ -111,6 +111,16 @@ class DiscordLookupTests(unittest.IsolatedAsyncioTestCase):
         with patch("modules.peck_ai.get_sqb_rank", side_effect=results):
             self.assertIn("first 1,000 places", await self.ask("What is PECK's rank?"))
             self.assertIn("couldn’t verify", await self.ask("What is PECK's rank?"))
+
+    async def test_lookup_bug_logs_traceback_and_replies_with_safe_error(self):
+        with (
+            patch("modules.peck_ai.get_sqb_rank", side_effect=KeyError("missing field")),
+            self.assertLogs("modules.peck_ai", "ERROR") as logs,
+        ):
+            self.assertEqual(await self.ask("What is PECK's rank?"), LOOKUP_ERROR)
+
+        self.assertIn("get_sqb_rank", logs.records[0].getMessage())
+        self.assertIs(logs.records[0].exc_info[0], KeyError)
 
     async def test_member_ratings_keep_literal_player_names(self):
         result = {"status": "ok", "members": [
