@@ -3,6 +3,7 @@ import re
 from datetime import UTC, datetime, time, timedelta
 
 import discord
+from aiohttp import ClientError
 from discord.ext import commands, tasks
 
 import bot.client as Client
@@ -10,6 +11,9 @@ import bot.config as Config
 import bot.extensions as ext
 import utils.thunderapi as ThunderAPI
 import utils.time as timeUtil
+
+_NO_SESSION = "No SQB session is active. Try again during a session."
+_MANAGEMENT_UNAVAILABLE = "Squadron management is unavailable. Please try again later."
 
 
 class SQBCog(commands.GroupCog, group_name = "sqb"):
@@ -62,15 +66,21 @@ class SQBCog(commands.GroupCog, group_name = "sqb"):
 			await interaction.edit_original_response(content = "Enter one War Thunder username or select one Discord member.")
 			return
 
+		try:
+			if username is not None:
+				accounts = await config.management.get(username = username)
+			else:
+				accounts = await config.management.get(discord_id = dc_user.id)
+		except (ClientError, TimeoutError, ValueError):
+			self.logger.exception("Could not look up SQB recruitment accounts")
+			await interaction.edit_original_response(content = _MANAGEMENT_UNAVAILABLE)
+			return
 		if username is not None:
-			accounts = await config.management.get(username = username)
-			exact = [account for account in accounts or () if account.username.casefold() == username.casefold()]
+			exact = [account for account in accounts if account.username.casefold() == username.casefold()]
 			accounts = exact or accounts
-			if accounts and len(accounts) > 1:
+			if len(accounts) > 1:
 				await interaction.edit_original_response(content = "Several accounts match. Enter the full username or select a Discord member.")
 				return
-		else:
-			accounts = await config.management.get(discord_id = dc_user.id)
 		if not accounts:
 			await interaction.edit_original_response(content = "Could not find a matching War Thunder account.")
 			return
@@ -89,7 +99,21 @@ class SQBCog(commands.GroupCog, group_name = "sqb"):
 					return
 		await self._send_invitation(interaction, config, account.username, dc_user, active_only = False)
 
-	async def _send_invitation(self, interaction, config, username, recipient, *, active_only):
+	async def _current_bracket(self, interaction: ext.Interaction) -> ThunderAPI.CurrentSQBBracket | None:
+		try:
+			bracket = await ThunderAPI.clan.current_bracket()
+		except (ClientError, TimeoutError, ValueError):
+			self.logger.exception("Could not retrieve the current SQB bracket")
+			await interaction.edit_original_response(content = "Could not get current BR data. Please try again later.")
+			return None
+		if bracket is None:
+			await interaction.edit_original_response(content = _NO_SESSION)
+		return bracket
+
+	async def _send_invitation(
+		self, interaction: ext.Interaction, config: Config.GuildConfig, username: str,
+		recipient: discord.Member, *, active_only: bool,
+	) -> None:
 		now = datetime.now(UTC)
 		cutoff = now - timedelta(minutes = 30)
 		denials = self.asked_users.setdefault(interaction.guild_id, {})
@@ -100,33 +124,39 @@ class SQBCog(commands.GroupCog, group_name = "sqb"):
 			await interaction.edit_original_response(content = "This member declined an invitation in the last 30 minutes.")
 			return
 
-		current_br = await ThunderAPI.clan.current_bracket()
+		current_br = await self._current_bracket(interaction)
+		if current_br is None:
+			return
+		start, end = current_br.start, current_br.end
+		if start is None or end is None or not start <= datetime.now(UTC) < end:
+			if active_only:
+				await interaction.edit_original_response(content = _NO_SESSION)
+				return
+			end = None
+
 		message = f"Hello {username}! You have an invitation to SQB. The current BR is {current_br.bracket.br}."
 		if config.get(Config.Channels.PROPAGANDA) and (attachment := await config.random_propaganda()):
 			message += f"\n{attachment}"
 
-		async def accept(response):
+		async def accept(response: ext.Interaction) -> bool:
 			channel = config.get(Config.Channels.SQB)
 			await response.followup.send(f"Join {channel.mention} to play." if channel else "Invitation accepted.")
 			if not interaction.is_expired():
 				await interaction.edit_original_response(content = f"{recipient.name} accepted the invitation.")
 			return True
 
-		async def deny(response):
+		async def deny(response: ext.Interaction) -> bool:
 			denials[recipient.id] = datetime.now(UTC)
 			await response.followup.send("Invitation declined.")
 			if not interaction.is_expired():
 				await interaction.edit_original_response(content = f"{recipient.name} declined the invitation.")
 			return True
 
-		now = datetime.now(UTC)
-		if current_br.start <= now < current_br.end:
-			timeout = (current_br.end - now).total_seconds()
-		elif active_only:
-			await interaction.edit_original_response(content = "No SQB session is active. Try again during a session.")
+		# Fetching an attachment can take the rest of a live session.
+		timeout = (end - datetime.now(UTC)).total_seconds() if end is not None else 180
+		if timeout <= 0:
+			await interaction.edit_original_response(content = _NO_SESSION)
 			return
-		else:
-			timeout = 180
 		view = Client.genericButtons(timeout = timeout, acceptFunc = accept, denyFunc = deny,
 			acceptLabel = "Accept invitation", denyLabel = "Decline invitation", removeButtonsAfter = True)
 		try:
@@ -167,11 +197,10 @@ class SQBCog(commands.GroupCog, group_name = "sqb"):
 	async def current_br(self, interaction:ext.Interaction):
 		"""Posts the current active BR"""
 		await interaction.response.defer(thinking = True, ephemeral = True)
-		bracket = await ThunderAPI.clan.current_bracket()
-		if not bracket:
-			await interaction.edit_original_response(content = "Could not get current BR data. Please try again later.")
+		bracket = await self._current_bracket(interaction)
+		if bracket is None:
 			return
-		if bracket.start <= datetime.now(UTC):
+		if bracket.bracket.start <= datetime.now(UTC):
 			await interaction.edit_original_response(content = f"Current BR:\n# {bracket.bracket.br:.1f}\nCurrent bracket started {timeUtil.discord_timestamp(bracket.bracket.start, timeUtil.timestampTypes.RELATIVE)} and ends {timeUtil.discord_timestamp(bracket.bracket.end, timeUtil.timestampTypes.RELATIVE)}")
 		else:
 			await interaction.edit_original_response(content = f"Next BR:\n# {bracket.bracket.br:.1f}\nBracket starts {timeUtil.discord_timestamp(bracket.bracket.start, timeUtil.timestampTypes.RELATIVE)} and ends {timeUtil.discord_timestamp(bracket.bracket.end, timeUtil.timestampTypes.RELATIVE)}")
@@ -270,8 +299,13 @@ class SQBCog(commands.GroupCog, group_name = "sqb"):
 		if management is None:
 			await interaction.edit_original_response(content = "Configure squadron management for this server first.")
 			return
-		accounts = await management.query(1, search = user.id, sort_by = management.SortFields.JOINDATE,
-			status = management.Entry.Status.MEMBER)
+		try:
+			accounts = await management.query(1, search = user.id, sort_by = management.SortFields.JOINDATE,
+				status = management.Entry.Status.MEMBER)
+		except (ClientError, TimeoutError, ValueError):
+			self.logger.exception("Could not look up the squadron member for SQB recruitment")
+			await interaction.edit_original_response(content = _MANAGEMENT_UNAVAILABLE)
+			return
 		account = next((entry for entry in accounts if entry.discord_id == user.id), None)
 		if account is None:
 			await interaction.edit_original_response(content = "This member has no linked squadron account.")

@@ -1,10 +1,14 @@
 import unittest
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
+from aiohttp import ClientConnectionError, ClientResponseError
+
 from bot.cogs.sqb import SQBCog
-from utils import thunderapi
+from bot.config import GuildConfig
+from utils import network, thunderapi
 from utils.models.thunderapi.generic import Replay
 
 
@@ -15,6 +19,10 @@ def replay_player(tag=None):
 		"nickname": "Pilot", "autosquad": False, "stats": stats, "clanTag": tag,
 		"lineup": {"vehicles": {"tank": {"rank": 1, "battlerating": 1.0}}},
 	}
+
+
+def http_error(status):
+	return ClientResponseError(SimpleNamespace(real_url="https://example.invalid/"), (), status=status)
 
 
 class ThunderAPITests(unittest.IsolatedAsyncioTestCase):
@@ -93,6 +101,96 @@ class SQBTests(unittest.IsolatedAsyncioTestCase):
 		await self.slash(username="Missing")
 		self.assertIn("Could not find", self.interaction.edit_original_response.await_args.kwargs["content"])
 		self.recipient.send.assert_not_awaited()
+
+	async def test_management_http_failure_does_not_return_a_partial_match(self):
+		self.config.management = GuildConfig._Management(42)
+		first = Mock(json=AsyncMock(return_value={"data": [{
+			"gaijin_id": 123, "username": "Pilot", "discord_id": 456, "status": "member",
+			"joined_at": None, "tz": None, "sqb_part": None,
+		}]}))
+		second = Mock()
+		second.raise_for_status.side_effect = http_error(503)
+		session = Mock(closed=False)
+		session.request.side_effect = [nullcontext(first), nullcontext(second)]
+		with patch.object(network, "_session", session), self.assertLogs(self.cog.logger, "ERROR") as logs:
+			await self.slash(username="Pilot")
+		self.assertEqual(session.request.call_count, 2)
+		self.assertEqual(network._active_ops, 0)
+		self.assertIs(logs.records[0].exc_info[0], ClientResponseError)
+		self.assertIn("management is unavailable", self.interaction.edit_original_response.await_args.kwargs["content"])
+		self.recipient.send.assert_not_awaited()
+
+	async def test_management_outages_stop_both_recruitment_paths(self):
+		self.config.management.get.side_effect = ClientConnectionError()
+		self.config.management.query.side_effect = TimeoutError()
+		with patch.object(thunderapi.clan, "current_bracket") as bracket:
+			with self.assertLogs(self.cog.logger, "ERROR"):
+				await self.slash(member=self.recipient)
+			with self.assertLogs(self.cog.logger, "ERROR"):
+				await self.cog.recruit(self.interaction, self.recipient)
+			replies = self.interaction.edit_original_response.await_args_list
+			self.assertEqual(len(replies), 2)
+			for reply in replies:
+				self.assertIn("management is unavailable", reply.kwargs["content"])
+			bracket.assert_not_awaited()
+		self.recipient.send.assert_not_awaited()
+
+	async def test_context_recruit_requires_a_live_session_before_loading_attachments(self):
+		now = datetime.now(UTC)
+		week = {"br": 7.0, "start": now - timedelta(days=1), "end": now + timedelta(days=1)}
+		future = {"bracket": week, "start": now + timedelta(hours=1), "end": now + timedelta(hours=2)}
+		self.config.get.return_value = Mock()
+		self.config.random_propaganda = AsyncMock()
+		for result in (None, http_error(404), {"bracket": week}, future):
+			with self.subTest(result=result), patch.object(thunderapi, "_get_json", side_effect=[result]):
+				self.interaction.edit_original_response.reset_mock()
+				await self.cog.recruit(self.interaction, self.recipient)
+				self.interaction.edit_original_response.assert_awaited_once()
+				self.assertIn("No SQB session is active", self.interaction.edit_original_response.await_args.kwargs["content"])
+		self.config.random_propaganda.assert_not_awaited()
+		self.recipient.send.assert_not_awaited()
+
+	async def test_session_ends_while_loading_invitation_attachment(self):
+		self.config.get.return_value = Mock()
+		with (
+			patch.object(thunderapi.clan, "current_bracket", return_value=self.bracket),
+			patch("bot.cogs.sqb.datetime") as clock,
+		):
+			clock.now.return_value = datetime.now(UTC)
+			async def load_attachment():
+				clock.now.return_value = self.bracket.end
+				return "poster"
+			self.config.random_propaganda = AsyncMock(side_effect=load_attachment)
+			await self.cog.recruit(self.interaction, self.recipient)
+		self.config.random_propaganda.assert_awaited_once()
+		self.assertIn("No SQB session is active", self.interaction.edit_original_response.await_args.kwargs["content"])
+		self.recipient.send.assert_not_awaited()
+
+	async def test_bracket_outages_are_distinct_from_no_active_session(self):
+		for result in (http_error(503), ClientConnectionError(), TimeoutError(), {"bracket": {}}):
+			with (
+				self.subTest(result=result),
+				patch.object(thunderapi, "_get_json", side_effect=[result]),
+				self.assertLogs(self.cog.logger, "ERROR"),
+			):
+				self.interaction.edit_original_response.reset_mock()
+				await self.cog.recruit(self.interaction, self.recipient)
+				self.interaction.edit_original_response.assert_awaited_once()
+				self.assertIn("Could not get current BR data", self.interaction.edit_original_response.await_args.kwargs["content"])
+		self.recipient.send.assert_not_awaited()
+
+	async def test_week_without_session_still_supports_br_and_manual_invitation(self):
+		now = datetime.now(UTC)
+		week = {"br": 7.0, "start": now - timedelta(days=1), "end": now + timedelta(days=1)}
+		with (
+			patch.object(thunderapi, "_get_json", return_value={"bracket": week}),
+			patch("bot.cogs.sqb.Client.genericButtons") as buttons,
+		):
+			await self.cog.current_br.callback(self.cog, self.interaction)
+			self.assertIn("Current BR:\n# 7.0", self.interaction.edit_original_response.await_args.kwargs["content"])
+			await self.slash(member=self.recipient)
+		self.recipient.send.assert_awaited_once()
+		self.assertEqual(buttons.call_args.kwargs["timeout"], 180)
 
 	async def test_analyze_recognizes_either_team(self):
 		for team in ("team1", "team2"):

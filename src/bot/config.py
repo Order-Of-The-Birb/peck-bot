@@ -13,7 +13,6 @@ from threading import Lock
 from typing import Annotated, Literal, overload
 
 import discord
-from aiohttp import ClientResponseError
 from typing_extensions import Doc
 
 import bot.client as Client
@@ -159,19 +158,15 @@ class GuildConfig:
 				user = username or discord_id
 				i = 1
 				users = []
-				try:
-					while True:
-						async with Network.get(f"{_MANAGEMENT_URL}/api/v1/users", params={"search": user, "page": i}) as r:
-							r.raise_for_status()
-							data = (await r.json())["data"]
-						if data == []:
-							return tuple(users)
-						for _user in data:
-							if (username and user in _user["username"]) or (discord_id and _user["discord_id"] == user):
-								users.append(self.Entry.from_dict(_user))
-						i += 1
-				except ClientResponseError:
-					return None
+				while True:
+					async with Network.get(f"{_MANAGEMENT_URL}/api/v1/users", params={"search": user, "page": i}) as r:
+						data = (await r.json())["data"]
+					if data == []:
+						return tuple(users)
+					for _user in data:
+						if (username and user in _user["username"]) or (discord_id and _user["discord_id"] == user):
+							users.append(self.Entry.from_dict(_user))
+					i += 1
 
 			elif gaijin_id:
 				async with Network.get(f"{_MANAGEMENT_URL}/api/v1/users/{gaijin_id}") as r:

@@ -69,8 +69,8 @@ class _Bot(commands.Bot):
 
 	async def reload_module(self, extension: str):
 		if extension == "all":
-			for ext in EXTENSIONS:
-				await self.reload_module(ext)
+			for name in EXTENSIONS:
+				await self.reload_module(name)
 			return
 
 		reloaded: set[str] = set()
@@ -169,7 +169,7 @@ class genericButtons(discord.ui.View):
 			interaction: ext.Interaction,
 			**kwargs
 		) -> bool|None: ...
-	def __init__(self, *, acceptFunc:_callbackProtocol, denyFunc:_callbackProtocol|None = None, timeout:int|None = 180, acceptLabel:str = "Yes", denyLabel:str = "No", deny:bool = True, removeButtonsAfter:bool = False, requiredPerms:discord.Permissions|None = None, **kwargs):
+	def __init__(self, *, acceptFunc:_callbackProtocol, denyFunc:_callbackProtocol|None = None, timeout:float|None = 180, acceptLabel:str = "Yes", denyLabel:str = "No", deny:bool = True, removeButtonsAfter:bool = False, requiredPerms:discord.Permissions|None = None, **kwargs):
 		if deny and denyFunc is None:
 			raise ValueError("deny = True requires denyFunc to be provided")
 		self.requiredPerms = requiredPerms

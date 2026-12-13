@@ -93,8 +93,14 @@ class clan:
 	async def sqb_brackets() -> tuple[SQBTimeBracket, ...]:
 		return tuple([SQBTimeBracket.model_validate(i) for i in await _get_json("/v1/clans/sqb")])
 	@staticmethod
-	async def current_bracket() -> CurrentSQBBracket:
-		return CurrentSQBBracket.model_validate(await _get_json("/v1/clans/sqb/current"))
+	async def current_bracket() -> CurrentSQBBracket | None:
+		try:
+			data = await _get_json("/v1/clans/sqb/current")
+		except ClientResponseError as error:
+			if error.status == 404:
+				return None
+			raise
+		return CurrentSQBBracket.model_validate(data) if data is not None else None
 class market:
 	@staticmethod
 	async def get(item_hash:str) -> ItemModel:
