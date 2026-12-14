@@ -2,13 +2,13 @@ import json
 import logging
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 import discord
 
 from cogs.ai import PeckAICog
 from cogs.listeners import Listeners
-from modules.peck_lookup import Lookup, format_lookup
+from modules.peck_lookup import Lookup, format_lookup, match_lookup
 from utils.bot import ChannelIDs
 
 
@@ -19,7 +19,9 @@ class DiscordReplyTests(unittest.IsolatedAsyncioTestCase):
             channelIDs={ChannelIDs.WTNEWS: 14}, db=SimpleNamespace(getByDID=lambda _: []),
             logLevel=logging.WARNING, get_cog=Mock(), get_context=AsyncMock(return_value=SimpleNamespace(valid=False)),
         )
-        self.ai = SimpleNamespace(answer=AsyncMock(return_value="Peckbot answers"))
+        self.ai = SimpleNamespace(
+            answer=AsyncMock(return_value="Peckbot answers"), answer_lookup=AsyncMock(return_value="BR"),
+        )
         bot.get_cog.return_value = PeckAICog(bot, self.ai)
         self.listeners = Listeners(bot)
         self.reference = discord.MessageReference(message_id=20, channel_id=15, guild_id=12)
@@ -75,19 +77,39 @@ class DiscordReplyTests(unittest.IsolatedAsyncioTestCase):
         self.ai.answer.assert_awaited_once_with("Hello", default_timezone=None)
         self.message.channel.fetch_message.assert_not_awaited()
 
-    async def test_registered_command_in_a_reply_bypasses_ai(self):
-        self.message.content = ".pt help"
+    async def test_registered_command_in_a_reply_bypasses_ai_and_keywords(self):
         self.listeners.bot.get_context.return_value.valid = True
-        await self.listeners.on_message(self.message)
+        for command in (".pt help", ".pt help upvote", ".pt help trevor"):
+            with self.subTest(command=command):
+                self.message.content = command
+                await self.listeners.on_message(self.message)
         self.ai.answer.assert_not_awaited()
         self.message.channel.fetch_message.assert_not_awaited()
+        self.message.channel.send.assert_not_awaited()
 
     async def test_mention_in_a_direct_lookup_does_not_fetch_the_parent(self):
         self.message.content = "<@123> What BR is the F-16?"
-        self.ai.answer_lookup = AsyncMock(return_value="BR")
-        await self.listeners.on_message(self.message)
+        with patch("cogs.ai.match_lookup", wraps=match_lookup) as match:
+            await self.listeners.on_message(self.message)
+        match.assert_called_once_with("What BR is the F-16?")
         self.ai.answer_lookup.assert_awaited_once()
         self.message.channel.fetch_message.assert_not_awaited()
+
+    async def test_unmentioned_lookup_checks_the_uncached_parent_author(self):
+        self.message.content = "What BR is the F-16?"
+        self.message.channel.fetch_message.return_value = self.parent
+        self.parent.author = SimpleNamespace(id=456)
+        await self.listeners.on_message(self.message)
+        self.message.channel.fetch_message.assert_awaited_once_with(20)
+        self.ai.answer_lookup.assert_not_awaited()
+        self.message.reply.assert_not_awaited()
+
+        self.message.channel.fetch_message.reset_mock()
+        self.parent.author = self.listeners.bot.user
+        await self.listeners.on_message(self.message)
+        self.message.channel.fetch_message.assert_awaited_once_with(20)
+        self.ai.answer_lookup.assert_awaited_once_with(Lookup("get_vehicle_br", "F-16"), default_timezone=None)
+        self.ai.answer.assert_not_awaited()
 
     async def test_reply_to_someone_else_does_not_trigger_ai(self):
         self.parent.author = SimpleNamespace(id=456)

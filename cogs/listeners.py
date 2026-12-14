@@ -93,6 +93,13 @@ class Listeners(commands.Cog):
 	trevortimes:int = 0
 	@commands.Cog.listener()
 	async def on_message(self, message:discord.Message):
+		# discord.py dispatches commands separately. Skip both AI and keyword replies.
+		if (
+			message.type == discord.MessageType.reply and message.guild is not None
+			and message.channel.id != self.bot.channelIDs[ChannelIDs.WTNEWS]
+			and (await self.bot.get_context(message)).valid
+		):
+			return
 		ai_cog = self.bot.get_cog("PeckAICog")
 		if ai_cog is not None and await ai_cog.handle_message(message):
 			return

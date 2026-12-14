@@ -33,7 +33,7 @@ class PeckAICog(commands.Cog):
 	async def cog_unload(self):
 		await self.ai.close()
 
-	async def _get_prompt(self, message: discord.Message) -> tuple[str, str] | None:
+	async def _get_prompt(self, message: discord.Message) -> tuple[str, str | None] | None:
 		bot_user = self.bot.user
 		if (
 			bot_user is None or message.author.bot or message.webhook_id is not None
@@ -41,31 +41,29 @@ class PeckAICog(commands.Cog):
 			or message.channel.id == self.bot.channelIDs[ChannelIDs.WTNEWS]
 		):
 			return None
-		content = message.content.lstrip()
-		mentioned = False
+		content = message.content.strip()
 		for tag in (f"<@{bot_user.id}>", f"<@!{bot_user.id}>"):
 			if content.startswith(tag):
-				content = content[len(tag):].lstrip().removeprefix(",").strip()
-				mentioned = True
-				break
+				return content[len(tag):].lstrip().removeprefix(",").strip(), None
 
-		standalone = (content, "") if mentioned else None
+		# Without a mention, even a direct lookup must be a reply to Peck.
+		previous_reply = await self._peck_reply(message)
+		return (content, previous_reply) if previous_reply is not None else None
+
+	async def _peck_reply(self, message: discord.Message) -> str | None:
 		reference = message.reference
 		if message.type != discord.MessageType.reply or reference is None or reference.channel_id != message.channel.id:
-			return standalone
-		if (await self.bot.get_context(message)).valid:
 			return None
-		if mentioned and (not content or len(content) > MAX_PROMPT_LENGTH or match_lookup(content)):
-			return standalone
 		target = reference.resolved or reference.cached_message
 		if target is None and reference.message_id is not None:
 			try:
 				target = await message.channel.fetch_message(reference.message_id)
 			except discord.HTTPException:
-				return standalone
-		if isinstance(target, discord.Message) and target.author.id == bot_user.id:
-			return content.strip(), target.content[:MAX_REPLY_LENGTH]
-		return standalone
+				return None
+		bot_user = self.bot.user
+		if bot_user is not None and isinstance(target, discord.Message) and target.author.id == bot_user.id:
+			return target.content[:MAX_REPLY_LENGTH]
+		return None
 
 	def _stored_timezone(self, author_id: int) -> int | None:
 		offsets = set()
@@ -104,6 +102,8 @@ class PeckAICog(commands.Cog):
 		if lookup:
 			answer = await self.ai.answer_lookup(lookup, default_timezone=timezone)
 		else:
+			if previous_reply is None:
+				previous_reply = await self._peck_reply(message)
 			if self.inference.locked():
 				await self._reply(message, f"Airbot is busy. I’ll wait up to {INFERENCE_WAIT_SECONDS} seconds for it to free up.")
 			try:

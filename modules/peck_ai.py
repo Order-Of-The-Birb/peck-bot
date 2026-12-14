@@ -13,6 +13,7 @@ from modules.peck_leaderboard import get_sqb_leaderboard, get_sqb_rank, stop_sqb
 from modules.peck_lookup import LOOKUP_ERROR, Lookup, format_lookup
 from modules.peck_sqb import get_sqb_today
 from modules.peck_vehicles import get_vehicle_br, maintain_vehicle_catalog
+from utils import wt
 
 
 logger = logging.getLogger(__name__)
@@ -264,9 +265,11 @@ class PeckAI:
         try:
             async with asyncio.timeout(18):
                 return await self._run_lookup(name, arguments, default_timezone)
+        except (TimeoutError, aiohttp.ClientError, wt.SQBLookupError) as error:
+            logger.warning("War Thunder lookup %s failed (%s)", name, type(error).__name__)
         except Exception:
             logger.exception("War Thunder lookup %s failed", name)
-            return {"status": "lookup_failed"}
+        return {"status": "lookup_failed"}
 
     async def _run_lookup(self, name: str, arguments: dict, default_timezone: str | int | None) -> dict:
         if name == "get_sqb_today":

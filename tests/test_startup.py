@@ -10,8 +10,10 @@ import main
 
 class StartupTests(unittest.TestCase):
     def test_startup_opens_log_on_first_and_next_launch(self):
-        log = logging.Logger("startup")
+        log = logging.getLogger(self.id())
+        self.addCleanup(log.setLevel, log.level)
         with (
+            patch.object(log, "propagate", False),
             TemporaryDirectory() as directory,
             chdir(directory),
             patch.object(main, "chdir"),
