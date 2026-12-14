@@ -2,7 +2,7 @@ import unittest
 from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 from aiohttp import ClientConnectionError, ClientResponseError
 
@@ -23,6 +23,29 @@ def replay_player(tag=None):
 
 def http_error(status):
 	return ClientResponseError(SimpleNamespace(real_url="https://example.invalid/"), (), status=status)
+
+
+def account_page(*accounts):
+	rows = [{
+		"gaijin_id": i, "username": name, "discord_id": discord_id, "status": "member",
+		"joined_at": None, "tz": None, "sqb_part": None,
+	} for i, (name, discord_id) in enumerate(accounts, start=1)]
+	return nullcontext(Mock(json=AsyncMock(return_value={"data": rows})))
+
+
+class NetworkTests(unittest.IsolatedAsyncioTestCase):
+	async def test_request_propagates_http_error_and_exits_operation(self):
+		session = MagicMock()
+		response = session.request.return_value.__aenter__.return_value
+		error = http_error(503)
+		response.raise_for_status = Mock(side_effect=error)
+		with patch.object(network, "operation") as operation, self.assertRaises(ClientResponseError) as raised:
+			operation.return_value.__aenter__.return_value = session
+			async with network.request("GET", "https://example.invalid/"):
+				self.fail("A failed request must not yield a response")
+		self.assertIs(raised.exception, error)
+		session.request.return_value.__aexit__.assert_awaited_once()
+		operation.return_value.__aexit__.assert_awaited_once()
 
 
 class ThunderAPITests(unittest.IsolatedAsyncioTestCase):
@@ -102,23 +125,87 @@ class SQBTests(unittest.IsolatedAsyncioTestCase):
 		self.assertIn("Could not find", self.interaction.edit_original_response.await_args.kwargs["content"])
 		self.recipient.send.assert_not_awaited()
 
+	async def test_exact_name_wins_over_partial_match_on_an_earlier_page(self):
+		self.config.management = GuildConfig._Management(42)
+		other = SimpleNamespace(id=789, name="pilotTwo", send=AsyncMock())
+		self.interaction.guild.get_member.side_effect = {456: self.recipient, 789: other}.get
+		pages = [account_page(("pilotTwo", 789)), account_page(("Pilot", 456)), account_page()]
+		with (
+			patch.object(network, "get", side_effect=pages) as get,
+			patch.object(thunderapi.clan, "current_bracket", return_value=self.bracket),
+		):
+			await self.slash(username=" pilot ")
+		self.assertEqual([c.kwargs["params"] for c in get.call_args_list],
+			[{"search": "pilot", "page": page} for page in (1, 2, 3)])
+		self.recipient.send.assert_awaited_once()
+		other.send.assert_not_awaited()
+
+	async def test_case_insensitive_ambiguity_does_not_send_an_invitation(self):
+		self.config.management = GuildConfig._Management(42)
+		pages = [account_page(("Pilot", 456), ("pilot", 789)), account_page()]
+		with patch.object(network, "get", side_effect=pages):
+			await self.slash(username="pilot")
+		self.assertIn("Several accounts", self.interaction.edit_original_response.await_args.kwargs["content"])
+		self.interaction.guild.get_member.assert_not_called()
+
+	async def test_decline_while_loading_a_second_invitation_stops_the_send(self):
+		with patch.object(thunderapi.clan, "current_bracket", return_value=self.bracket):
+			await self.slash(member=self.recipient)
+			view = self.recipient.send.await_args.kwargs["view"]
+			decline = next(button for button in view.children if button.custom_id == "deny")
+
+			async def load_attachment():
+				await decline.callback(AsyncMock())
+				return "poster"
+
+			self.config.get.return_value = Mock()
+			self.config.random_propaganda = AsyncMock(side_effect=load_attachment)
+			await self.cog.recruit(self.interaction, self.recipient)
+		self.config.random_propaganda.assert_awaited_once()
+		self.recipient.send.assert_awaited_once()
+		self.assertIn("declined", self.interaction.edit_original_response.await_args.kwargs["content"])
+
 	async def test_management_http_failure_does_not_return_a_partial_match(self):
 		self.config.management = GuildConfig._Management(42)
-		first = Mock(json=AsyncMock(return_value={"data": [{
-			"gaijin_id": 123, "username": "Pilot", "discord_id": 456, "status": "member",
-			"joined_at": None, "tz": None, "sqb_part": None,
-		}]}))
-		second = Mock()
-		second.raise_for_status.side_effect = http_error(503)
-		session = Mock(closed=False)
-		session.request.side_effect = [nullcontext(first), nullcontext(second)]
-		with patch.object(network, "_session", session), self.assertLogs(self.cog.logger, "ERROR") as logs:
+		pages = [account_page(("Pilot", 456)), http_error(503)]
+		with patch.object(network, "get", side_effect=pages) as get, self.assertLogs(self.cog.logger, "ERROR") as logs:
 			await self.slash(username="Pilot")
-		self.assertEqual(session.request.call_count, 2)
-		self.assertEqual(network._active_ops, 0)
+		self.assertEqual(get.call_count, 2)
+		self.assertEqual(len(logs.records), 1)
 		self.assertIs(logs.records[0].exc_info[0], ClientResponseError)
 		self.assertIn("management is unavailable", self.interaction.edit_original_response.await_args.kwargs["content"])
 		self.recipient.send.assert_not_awaited()
+
+	async def test_username_lookup_edits_deferred_response_on_outage_empty_and_unconfigured(self):
+		self.config.management.get.side_effect = [http_error(503), ()]
+		with self.assertLogs(self.cog.logger, "ERROR") as logs:
+			await self.cog.get_wt_name(self.interaction, self.recipient)
+		self.assertEqual(len(logs.records), 1)
+		await self.cog.get_wt_name(self.interaction, self.recipient)
+		self.config.management = None
+		await self.cog.get_wt_name(self.interaction, self.recipient)
+		self.interaction.response.send_message.assert_not_awaited()
+		replies = [c.kwargs["content"] for c in self.interaction.edit_original_response.await_args_list]
+		self.assertEqual(len(replies), 3)
+		self.assertIn("management is unavailable", replies[0])
+		self.assertIn("Could not find any accounts", replies[1])
+		self.assertIn("Configure squadron management", replies[2])
+
+	async def test_schedule_and_analysis_log_outages_and_reply(self):
+		self.interaction.user.guild_permissions = SimpleNamespace(pin_messages=True)
+		self.interaction.channel = Mock(pins=AsyncMock())
+		with (
+			patch.object(thunderapi.clan, "sqb_brackets", side_effect=http_error(503)),
+			patch.object(thunderapi.clan, "get", side_effect=TimeoutError()),
+			self.assertLogs(self.cog.logger, "ERROR") as logs,
+		):
+			await self.cog.sqb_brackets.callback(self.cog, self.interaction, pin=True)
+			await self.cog.analyze_replay.callback(self.cog, self.interaction, "2a")
+		self.assertEqual(len(logs.records), 2)
+		self.interaction.channel.pins.assert_not_called()
+		replies = [c.kwargs["content"] for c in self.interaction.edit_original_response.await_args_list]
+		self.assertIn("schedule", replies[0])
+		self.assertIn("replay data", replies[1])
 
 	async def test_management_outages_stop_both_recruitment_paths(self):
 		self.config.management.get.side_effect = ClientConnectionError()

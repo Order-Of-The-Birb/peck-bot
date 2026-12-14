@@ -82,15 +82,18 @@ class Listeners(commands.Cog):
 	@commands.Cog.listener()
 	async def on_member_remove(self, member:discord.Member):
 		config = await Config.GuildConfig.from_id(member.guild.id)
-		if config is None:
+		if config is None or config.management is None:
+			return
+		logs_channel = config.get(Config.Channels.LOGS)
+		if logs_channel is None:
 			return
 
-		user = await config.management.get(discord_id = member.id)
+		try:
+			user = await config.management.get(discord_id = member.id)
+		except Config.MANAGEMENT_ERRORS:
+			self.logger.exception("Could not check squadron membership after a member left guild %s", member.guild.id)
+			return
 		if user:
-			logs_channel = config.get(Config.Channels.LOGS)
-			if logs_channel is None:
-				return
-
 			embed = discord.Embed(title = "User left", description = "A Squadron member left the server!", color = 0xb7a287)
 			embed.add_field(name = "Discord name", value = f"{member.name}", inline = False)
 			embed.add_field(name = "UID", value = f"{member.id}", inline = False)

@@ -13,7 +13,8 @@ import utils.thunderapi as ThunderAPI
 import utils.time as timeUtil
 
 _NO_SESSION = "No SQB session is active. Try again during a session."
-_MANAGEMENT_UNAVAILABLE = "Squadron management is unavailable. Please try again later."
+_REFUSAL_WINDOW = timedelta(minutes = 30)
+_DECLINED = "This member declined an invitation in the last 30 minutes."
 
 
 class SQBCog(commands.GroupCog, group_name = "sqb"):
@@ -60,9 +61,11 @@ class SQBCog(commands.GroupCog, group_name = "sqb"):
 		await interaction.response.defer(thinking = True)
 		config = interaction.extras["config"]
 		if config.management is None:
-			await interaction.edit_original_response(content = "Configure squadron management for this server first.")
+			await interaction.edit_original_response(content = Config.MANAGEMENT_NOT_CONFIGURED)
 			return
-		if (username is None) == (dc_user is None):
+		if username is not None:
+			username = username.strip()
+		if (username is None) == (dc_user is None) or username == "":
 			await interaction.edit_original_response(content = "Enter one War Thunder username or select one Discord member.")
 			return
 
@@ -71,9 +74,9 @@ class SQBCog(commands.GroupCog, group_name = "sqb"):
 				accounts = await config.management.get(username = username)
 			else:
 				accounts = await config.management.get(discord_id = dc_user.id)
-		except (ClientError, TimeoutError, ValueError):
+		except Config.MANAGEMENT_ERRORS:
 			self.logger.exception("Could not look up SQB recruitment accounts")
-			await interaction.edit_original_response(content = _MANAGEMENT_UNAVAILABLE)
+			await interaction.edit_original_response(content = Config.MANAGEMENT_UNAVAILABLE)
 			return
 		if username is not None:
 			exact = [account for account in accounts if account.username.casefold() == username.casefold()]
@@ -114,14 +117,13 @@ class SQBCog(commands.GroupCog, group_name = "sqb"):
 		self, interaction: ext.Interaction, config: Config.GuildConfig, username: str,
 		recipient: discord.Member, *, active_only: bool,
 	) -> None:
-		now = datetime.now(UTC)
-		cutoff = now - timedelta(minutes = 30)
+		cutoff = datetime.now(UTC) - _REFUSAL_WINDOW
 		denials = self.asked_users.setdefault(interaction.guild_id, {})
 		for user_id, denied_at in list(denials.items()):
 			if denied_at <= cutoff:
 				del denials[user_id]
 		if recipient.id in denials:
-			await interaction.edit_original_response(content = "This member declined an invitation in the last 30 minutes.")
+			await interaction.edit_original_response(content = _DECLINED)
 			return
 
 		current_br = await self._current_bracket(interaction)
@@ -152,8 +154,12 @@ class SQBCog(commands.GroupCog, group_name = "sqb"):
 				await interaction.edit_original_response(content = f"{recipient.name} declined the invitation.")
 			return True
 
-		# Fetching an attachment can take the rest of a live session.
-		timeout = (end - datetime.now(UTC)).total_seconds() if end is not None else 180
+		# The recipient can decline an earlier invitation while we load the bracket or attachment.
+		now = datetime.now(UTC)
+		if recipient.id in denials and denials[recipient.id] > now - _REFUSAL_WINDOW:
+			await interaction.edit_original_response(content = _DECLINED)
+			return
+		timeout = (end - now).total_seconds() if end is not None else 180
 		if timeout <= 0:
 			await interaction.edit_original_response(content = _NO_SESSION)
 			return
@@ -171,27 +177,32 @@ class SQBCog(commands.GroupCog, group_name = "sqb"):
 	async def sqb_brackets(self, interaction:ext.Interaction, pin:bool = False):
 		"""Posts the seasonal schedule for SQB"""
 		await interaction.response.defer(thinking = True)
-		if interaction.user.guild_permissions.pin_messages and pin:
-			for i in (await interaction.channel.pins(limit = None)):
-				if i.content.startswith("Seasonal schedule for SQB:") and i.author.id == Client.BOT.user.id:
-					await i.delete()
-					self.logger.debug("Pinned message found and deleted")
-					break
-		elif (not interaction.user.guild_permissions.pin_messages and pin):
+		if pin and not interaction.user.guild_permissions.pin_messages:
 			await interaction.edit_original_response(content = "You do not have the permission to pin messages")
 			return
-		sqbSeason = await ThunderAPI.clan.sqb_brackets()
+		try:
+			sqbSeason = await ThunderAPI.clan.sqb_brackets()
+		except (ClientError, TimeoutError, ValueError):
+			self.logger.exception("Could not retrieve the SQB schedule")
+			await interaction.edit_original_response(content = "Could not get the SQB schedule. Please try again later.")
+			return
+		if not sqbSeason:
+			await interaction.edit_original_response(content = "No SQB schedule is available yet.")
+			return
 		messageContent = f"# Seasonal schedule for SQB:\nSchedule from {sqbSeason[0].start.strftime('%Y-%m-%d')} to {sqbSeason[-1].end.strftime('%Y-%m-%d')}\n\n"
 		i = 1
 		for bracket in sqbSeason:
 			messageContent += f"## Bracket {i}\n- BR: **{bracket.br:.1f}**\n- Start: {timeUtil.discord_timestamp(bracket.start, timeUtil.timestampTypes.SHORT_DATE)} ({timeUtil.discord_timestamp(bracket.start, timeUtil.timestampTypes.RELATIVE)})\n- End: {timeUtil.discord_timestamp(bracket.end, timeUtil.timestampTypes.SHORT_DATE)} ({timeUtil.discord_timestamp(bracket.end, timeUtil.timestampTypes.RELATIVE)})\n\n"
 			i += 1
 		await interaction.edit_original_response(content = messageContent)
-		if interaction.user.guild_permissions.pin_messages and pin:
+		if pin:
+			for i in (await interaction.channel.pins(limit = None)):
+				if i.content.startswith("Seasonal schedule for SQB:") and i.author.id == Client.BOT.user.id:
+					await i.delete()
+					self.logger.debug("Pinned message found and deleted")
+					break
 			await (await interaction.original_response()).pin(reason = "Pinning SQB BR message")
 			await interaction.channel.purge(limit = 1, reason = "Removing pin message", check = lambda m: m.author == interaction.client.user)
-		elif not interaction.user.guild_permissions.pin_messages and pin:
-			await interaction.followup.send("You don't have permissions to pin messages, therefore the message wasn't pinned.", ephemeral = True)
 
 	@discord.app_commands.command(name = "current_br")
 	async def current_br(self, interaction:ext.Interaction):
@@ -217,8 +228,13 @@ class SQBCog(commands.GroupCog, group_name = "sqb"):
 		if squadron is None:
 			await interaction.edit_original_response(content = "Configure a squadron for this server first.")
 			return
-		squadron_data = await ThunderAPI.clan.get(squadron)
-		results = await ThunderAPI.replay.results(session_id)
+		try:
+			squadron_data = await ThunderAPI.clan.get(squadron)
+			results = await ThunderAPI.replay.results(session_id)
+		except (ClientError, TimeoutError, ValueError):
+			self.logger.exception("Could not retrieve the squadron or replay for SQB analysis")
+			await interaction.edit_original_response(content = "Could not get the replay data. Please try again later.")
+			return
 		team1, team2 = results.team1, results.team2
 		tag = squadron_data.tag
 		matches = [team for team in (team1, team2) if tag and any(player.clanTag == tag for player in team.values())]
@@ -279,15 +295,20 @@ class SQBCog(commands.GroupCog, group_name = "sqb"):
 	@Client.guild_only()
 	async def get_wt_name(self, interaction:ext.Interaction, user:discord.Member):
 		await interaction.response.defer(ephemeral = True, thinking = True)
-		config = await Config.GuildConfig.from_id(interaction.guild_id)
-		if config is None:
-			await interaction.response.send_message("This server is not configured.", ephemeral = True)
+		management = interaction.extras["config"].management
+		if management is None:
+			await interaction.edit_original_response(content = Config.MANAGEMENT_NOT_CONFIGURED)
 			return
-		associatedAccounts = await config.management.get(discord_id = user.id)
-		if not associatedAccounts:
-			await interaction.response.send_message("Could not find any accounts associated with the user.", ephemeral = True)
+		try:
+			accounts = await management.get(discord_id = user.id)
+		except Config.MANAGEMENT_ERRORS:
+			self.logger.exception("Could not look up War Thunder usernames")
+			await interaction.edit_original_response(content = Config.MANAGEMENT_UNAVAILABLE)
 			return
-		accounts_string = "\n".join(f'- {i.username}' for i in associatedAccounts)
+		if not accounts:
+			await interaction.edit_original_response(content = "Could not find any accounts associated with the user.")
+			return
+		accounts_string = "\n".join(f'- {account.username}' for account in accounts)
 		await interaction.edit_original_response(content = f"The following accounts are connected to the user:\n{accounts_string}")
 
 	@Client.guild_only()
@@ -297,14 +318,14 @@ class SQBCog(commands.GroupCog, group_name = "sqb"):
 		config = interaction.extras["config"]
 		management = config.management
 		if management is None:
-			await interaction.edit_original_response(content = "Configure squadron management for this server first.")
+			await interaction.edit_original_response(content = Config.MANAGEMENT_NOT_CONFIGURED)
 			return
 		try:
 			accounts = await management.query(1, search = user.id, sort_by = management.SortFields.JOINDATE,
 				status = management.Entry.Status.MEMBER)
-		except (ClientError, TimeoutError, ValueError):
+		except Config.MANAGEMENT_ERRORS:
 			self.logger.exception("Could not look up the squadron member for SQB recruitment")
-			await interaction.edit_original_response(content = _MANAGEMENT_UNAVAILABLE)
+			await interaction.edit_original_response(content = Config.MANAGEMENT_UNAVAILABLE)
 			return
 		account = next((entry for entry in accounts if entry.discord_id == user.id), None)
 		if account is None:

@@ -13,6 +13,7 @@ from threading import Lock
 from typing import Annotated, Literal, overload
 
 import discord
+from aiohttp import ClientError
 from typing_extensions import Doc
 
 import bot.client as Client
@@ -21,6 +22,9 @@ import utils.network as Network
 from paths import GUILDS
 
 _MANAGEMENT_URL: str = getenv("management_api_url", "http://127.0.0.1:8000/").strip().removesuffix("/")
+MANAGEMENT_ERRORS = (ClientError, TimeoutError, ValueError)
+MANAGEMENT_NOT_CONFIGURED = "Configure squadron management for this server first."
+MANAGEMENT_UNAVAILABLE = "Squadron management is unavailable. Please try again later."
 
 class Channels(Enum):
 	ANNOUNCEMENTS = auto()
@@ -156,6 +160,7 @@ class GuildConfig:
 
 			if username or discord_id:
 				user = username or discord_id
+				name = username.casefold() if username else None
 				i = 1
 				users = []
 				while True:
@@ -164,7 +169,7 @@ class GuildConfig:
 					if data == []:
 						return tuple(users)
 					for _user in data:
-						if (username and user in _user["username"]) or (discord_id and _user["discord_id"] == user):
+						if (name and name in _user["username"].casefold()) or (discord_id and _user["discord_id"] == discord_id):
 							users.append(self.Entry.from_dict(_user))
 					i += 1
 
