@@ -61,13 +61,13 @@ class _Vehicle:
 	rank: int
 	premium: bool
 
-	def as_result(self) -> dict[str, str]:
+	def as_result(self) -> dict[str, str | bool]:
 		country = _COUNTRIES.get(self.country, (self.country.title(),))[0]
 		rank = _RANKS[self.rank] if 0 < self.rank < len(_RANKS) else str(self.rank)
 		description = f"{country} · Rank {rank}"
 		if self.premium:
 			description += " · Premium"
-		return {"vehicle": self.name, "vehicle_id": self.vehicle_id, "description": description}
+		return {"vehicle": self.name, "vehicle_id": self.vehicle_id, "description": description, "premium": self.premium}
 
 
 _catalog_cache: dict[str, tuple[float, tuple[_Vehicle, ...]]] = {}
