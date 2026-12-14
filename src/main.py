@@ -8,7 +8,7 @@ from os import getenv, path
 import bot.client as Client
 import paths
 from bot.cogs import EXTENSIONS
-from utils import network, newsAPI
+from utils import network
 
 
 def log_namer(default_name:str):
@@ -24,7 +24,7 @@ handler.setFormatter(formatter)
 handler.namer = log_namer
 logger.addHandler(handler)
 
-console_handler = logging.StreamHandler()
+console_handler = logging.StreamHandler(sys.stdout)
 console_handler.setFormatter(formatter)
 logger.addHandler(console_handler)
 
@@ -35,28 +35,21 @@ __TOKEN = getenv("bot_token")
 if __TOKEN is None:
 	raise OSError("Bot Token could not be retrieved. Exiting...")
 
-def main():
-	# region Client setup
-	loop = asyncio.new_event_loop()
-	asyncio.set_event_loop(loop)
-	# endregion
+async def run_bot():
+	await network.start()
 	try:
-		loop.run_until_complete(
-			asyncio.gather(
-				network.start(),
-				Client.setup(__TOKEN)
-			)
-		)
-	except KeyboardInterrupt:
-		logger.info("Shutting down due to Keyboard Interrupt...")
-		loop.run_until_complete(network.close())
-		if newsAPI._runtime is not None:
-			newsAPI._runtime.cancel()
-		sys.exit(0)
-	except Exception:
-		logger.exception("An exception occurred that caused the program to stall")
-		sys.exit(1)
+		await Client.setup(__TOKEN)
 	finally:
-		loop.close()
-if __name__ == "__main__" or __package__ is None:
+		await network.close()
+
+def main():
+	try:
+		asyncio.run(run_bot())
+	except KeyboardInterrupt:
+		logger.info("The bot stopped after a keyboard interrupt.")
+	except Exception:
+		logger.exception("The bot stopped after an error.")
+		sys.exit(1)
+
+if __name__ == "__main__":
 	main()

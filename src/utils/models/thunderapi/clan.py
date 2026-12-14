@@ -62,8 +62,8 @@ class SQBTimeBracket(BaseModel):
 
 class CurrentSQBBracket(BaseModel):
 	bracket: SQBTimeBracket
-	start: datetime
-	end: datetime
+	start: datetime | None = None
+	end: datetime | None = None
 
 class ClanLeaderboardModel(BaseModel):
 	class ClanStatsModel(BaseModel):
