@@ -12,13 +12,14 @@ from utils.helper import find_clip_channel
 
 class ClipRequestTests(unittest.IsolatedAsyncioTestCase):
     async def test_legacy_category_uses_channel_name_or_alias(self):
-        channel = SimpleNamespace(name="123", topic="Pilot\n")
+        channel = SimpleNamespace(name="123", topic="Pilot\nLip\n")
         config = Mock()
         category = Mock(spec=discord.CategoryChannel, text_channels=[channel])
         config.get.side_effect = {Categories.CLIPS: category}.get
-        for name in ("123", "pilot"):
+        for name in ("123", "pilot", "LIP"):
             self.assertIs(await find_clip_channel(config, f"{name} clips"), channel)
-        self.assertIsNone(await find_clip_channel(config, "other clips"))
+        for name in ("other", "1234", "copilot"):
+            self.assertIsNone(await find_clip_channel(config, f"{name} clips"))
 
     def forum_config(self, active, archived):
         async def archived_threads(*, limit):
@@ -47,6 +48,41 @@ class ClipRequestTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(await find_clip_channel(config, "falcon clips"), target)
         target.fetch_message.assert_awaited_once_with(target.id)
         self.assertIsNone(await find_clip_channel(config, "other clips"))
+
+    async def test_forum_alias_must_match_a_whole_name(self):
+        target = SimpleNamespace(
+            name="123", flags=SimpleNamespace(pinned=False),
+            starter_message=SimpleNamespace(content="- Lip\n- Pilot\n- Red Fox\n- Clips"),
+        )
+        config = self.forum_config([target], [])
+        for request in ("nobody clips", "copilot clips", "red foxes clips"):
+            self.assertIsNone(await find_clip_channel(config, request))
+        for request in ("Lip clips", "clips for Pilot!", "Red Fox clips"):
+            self.assertIs(await find_clip_channel(config, request), target)
+
+    async def test_explicit_mention_takes_priority_over_another_members_name(self):
+        flags = SimpleNamespace(pinned=False)
+        first = SimpleNamespace(name="123", flags=flags)
+        second = SimpleNamespace(name="456", flags=flags)
+        config = self.forum_config([first, second], [])
+        config.guild.get_member.return_value = SimpleNamespace(name="Pilot", display_name="Pilot")
+        self.assertIs(await find_clip_channel(config, "Pilot, show <@!456> clips"), second)
+        self.assertIsNone(await find_clip_channel(config, "<@123> <@456> clips"))
+
+    async def test_archive_failure_keeps_active_aliases_available(self):
+        target = SimpleNamespace(
+            name="123", flags=SimpleNamespace(pinned=False), starter_message=SimpleNamespace(content="- Falcon"),
+        )
+        config = self.forum_config([target], [])
+        forum = config.get(Channels.CLIPS)
+        forum.id = 456
+        response = SimpleNamespace(status=403, reason="Forbidden")
+        forum.archived_threads = Mock(side_effect=discord.Forbidden(response, "Cannot list archives"))
+        with self.assertLogs("utils.helper", "WARNING") as logs:
+            self.assertIs(await find_clip_channel(config, "falcon clips"), target)
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("456", logs.output[0])
+        self.assertIn("403", logs.output[0])
 
     async def test_unreadable_starter_is_logged_and_alias_search_continues(self):
         target = SimpleNamespace(
