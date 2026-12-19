@@ -8,7 +8,7 @@ import discord
 
 from cogs.ai import PeckAICog
 from cogs.listeners import Listeners
-from modules.peck_lookup import Lookup, format_lookup, match_lookup
+from modules.peck_lookup import Lookup, LookupReply, format_lookup, match_lookup
 from utils.bot import ChannelIDs
 
 
@@ -20,7 +20,7 @@ class DiscordReplyTests(unittest.IsolatedAsyncioTestCase):
             logLevel=logging.WARNING, get_cog=Mock(), get_context=AsyncMock(return_value=SimpleNamespace(valid=False)),
         )
         self.ai = SimpleNamespace(
-            answer=AsyncMock(return_value="Peckbot answers"), answer_lookup=AsyncMock(return_value="BR"),
+            answer=AsyncMock(return_value="Peckbot answers"), answer_lookup=AsyncMock(return_value=LookupReply("BR")),
         )
         bot.get_cog.return_value = PeckAICog(bot, self.ai)
         self.listeners = Listeners(bot)
@@ -55,7 +55,7 @@ class DiscordReplyTests(unittest.IsolatedAsyncioTestCase):
         await self.listeners.on_message(self.message)
         self.message.channel.fetch_message.assert_awaited_once_with(20)
         self.assertEqual(json.loads(self.ai.answer.await_args.args[0]), {
-            "previous_peck_reply": "Which vehicle did you mean: F-2A; F-2A ADTW (Japan · Premium)?",
+            "previous_peck_reply": "Which vehicle did you mean? Reply with a number.\n1. F-2A\n2. F-2A ADTW (Japan · Premium)",
             "question": "The second one.",
         })
 
@@ -117,6 +117,16 @@ class DiscordReplyTests(unittest.IsolatedAsyncioTestCase):
         await self.listeners.on_message(self.message)
         self.ai.answer.assert_not_awaited()
         self.message.reply.assert_not_awaited()
+
+    async def test_resolved_reply_in_another_channel_cannot_supply_context(self):
+        self.reference.resolved = self.parent
+        self.message.channel.id = 16
+        await self.listeners.on_message(self.message)
+        self.ai.answer.assert_not_awaited()
+        self.message.content = "<@123> Hi"
+        await self.listeners.on_message(self.message)
+        self.ai.answer.assert_awaited_once_with("Hi", default_timezone=None)
+        self.message.channel.fetch_message.assert_not_awaited()
 
     async def test_forwarding_a_peckbot_message_does_not_trigger_ai(self):
         self.message.type = discord.MessageType.default
