@@ -1,7 +1,7 @@
 #General imports
 import discord, asyncio, logging
 from logging.handlers import TimedRotatingFileHandler
-from os import environ, getenv, chdir, path
+from os import environ, getenv, chdir, makedirs, path
 from dotenv import load_dotenv
 from uvicorn import server
 # Custom packages
@@ -27,6 +27,7 @@ def main():
 		_, _, date = filename.rpartition(".")
 		return path.join(dirname, f"{date}.log")
 	logger = logging.getLogger()
+	makedirs("logs", exist_ok=True)
 	handler = TimedRotatingFileHandler("logs/latest.log", when="midnight", interval=1, utc=True, backupCount=5)
 	handler.suffix = "%Y-%m-%d"
 	formatter = logging.Formatter(f"%(asctime)s:%(name)-{min(max(len(ext) for ext in EXTENSIONS), 30)}s:%(funcName)-15s:%(lineno)-3d:%(levelname)-7s:%(message)s", datefmt="%Y-%m-%d %H:%M:%S")

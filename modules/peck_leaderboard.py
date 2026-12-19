@@ -8,7 +8,7 @@ from time import monotonic
 import aiohttp
 
 from utils.squadron import PECK_SQUADRON_NAME, SQB_RANK_SOURCE_URL, squadron_member_rows, squadron_url
-from utils.wt import SQBData, SQBLookupError
+from utils import wt
 
 _SOURCE = squadron_url(PECK_SQUADRON_NAME)
 _TIMEOUT = aiohttp.ClientTimeout(total=7, connect=4)
@@ -25,23 +25,28 @@ async def _refresh_sqb_rank() -> dict:
 	global _rank_expires
 	stop_event = Event()
 	try:
-		data = await asyncio.to_thread(SQBData.fetch_data, stop_event=stop_event)
+		data = await asyncio.to_thread(wt.SQBData.fetch_data, stop_event=stop_event)
+		if data is None:
+			result = {"status": "not_found", "source_url": SQB_RANK_SOURCE_URL}
+		else:
+			result = {
+				"status": "ok",
+				"rank": data.pos + 1,
+				"rating": data.astat.dr_era5,
+				"source_url": SQB_RANK_SOURCE_URL,
+			}
 	except asyncio.CancelledError:
 		stop_event.set()
 		raise
-	except SQBLookupError as error:
+	except wt.SQBLookupError as error:
 		logger.warning("Could not refresh the PECK squadron ranking: %s", error)
-		_rank_expires = monotonic() + _RANK_FAILURE_TTL
-		return {"status": "unavailable", "source_url": SQB_RANK_SOURCE_URL}
-	_rank_expires = monotonic() + _RANK_TTL
-	if data is None:
-		return {"status": "not_found", "source_url": SQB_RANK_SOURCE_URL}
-	return {
-		"status": "ok",
-		"rank": data.pos + 1,
-		"rating": data.astat.dr_era5,
-		"source_url": SQB_RANK_SOURCE_URL,
-	}
+	except Exception:
+		logger.exception("Unexpected error refreshing the PECK squadron ranking")
+	else:
+		_rank_expires = monotonic() + _RANK_TTL
+		return result
+	_rank_expires = monotonic() + _RANK_FAILURE_TTL
+	return {"status": "unavailable", "source_url": SQB_RANK_SOURCE_URL}
 
 
 async def get_sqb_rank() -> dict:

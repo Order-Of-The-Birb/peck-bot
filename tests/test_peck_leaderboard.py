@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import ANY, MagicMock, patch
 
 from modules import peck_leaderboard
+from utils import wt
 from utils.wt import SQBData, SQBLookupError
 
 
@@ -96,8 +97,12 @@ class SquadronRankTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("rank", result)
 
     async def test_upstream_failure_is_cached_briefly_then_retried(self):
+        class ReloadedError(LookupError):
+            pass
+
         with (
-            patch.object(SQBData, "fetch_data", side_effect=[SQBLookupError("Failed page"), self.data]) as fetch,
+            patch.object(wt, "SQBLookupError", ReloadedError),
+            patch.object(SQBData, "fetch_data", side_effect=[ReloadedError("Failed page"), self.data]) as fetch,
             patch.object(peck_leaderboard, "monotonic", return_value=100.0) as clock,
             self.assertLogs(peck_leaderboard.logger, "WARNING"),
         ):
@@ -110,6 +115,28 @@ class SquadronRankTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await peck_leaderboard.get_sqb_rank())["rank"], 42)
 
         self.assertEqual(fetch.call_count, 2)
+
+    async def test_unexpected_rank_errors_are_shared_and_retried_after_failure_ttl(self):
+        for failure, error in ((TypeError("bad row"), TypeError), (object(), AttributeError)):
+            with (
+                self.subTest(error=error),
+                patch.object(peck_leaderboard, "_rank_refresh", None),
+                patch.object(SQBData, "fetch_data", side_effect=[failure, self.data]) as fetch,
+                patch.object(peck_leaderboard, "monotonic", return_value=100.0) as clock,
+                self.assertLogs(peck_leaderboard.logger, "ERROR") as logs,
+            ):
+                first, second = await asyncio.gather(
+                    peck_leaderboard.get_sqb_rank(), peck_leaderboard.get_sqb_rank()
+                )
+                self.assertEqual(first["status"], "unavailable")
+                self.assertEqual(second, first)
+                clock.return_value = 129.0
+                self.assertEqual(await peck_leaderboard.get_sqb_rank(), first)
+                fetch.assert_called_once()
+                self.assertEqual(len(logs.records), 1)
+                self.assertIs(logs.records[0].exc_info[0], error)
+                clock.return_value = 130.0
+                self.assertEqual((await peck_leaderboard.get_sqb_rank())["rank"], 42)
 
     async def test_waiter_timeout_preserves_the_running_search(self):
         release = asyncio.Event()
