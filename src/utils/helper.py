@@ -32,7 +32,7 @@ async def get_clip_threads(channel: Shared.ForumChannel, user_id: int) -> tuple[
 	return vote_thread, user_thread
 
 async def find_clip_channel(config: Config.GuildConfig, request: str) -> discord.Thread | discord.TextChannel | None:
-	text = request.casefold()
+	text = re.sub(r"<@&\d+>", " ", request.casefold())
 	mentions = set(re.findall(r"<@!?(\d+)>", text))
 	if len(mentions) > 1:
 		return None

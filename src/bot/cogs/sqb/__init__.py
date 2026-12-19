@@ -272,7 +272,7 @@ class SQBCog(commands.GroupCog, group_name = "sqb"):
 			self.pings_cnt = 0
 			try:
 				data = await ThunderAPI.clan.leaderboardPos(guild.squadron)
-			except Exception:
+			except (ClientError, TimeoutError, ValueError):
 				self.logger.exception("Could not get the SQB rank for squadron %s", guild.squadron)
 				continue
 			if data is None:

@@ -2,6 +2,7 @@ import logging
 import re
 
 import discord
+from aiohttp import ClientError
 
 import bot.config as Config
 import bot.extensions as ext
@@ -102,7 +103,12 @@ class ReportModal(discord.ui.Modal, title = "Report user"):
 		if not REPLAY_URL_REGEX:
 			await interaction.edit_original_response(content = "**Invalid replay URL format.** Please use a valid War Thunder replay link: `https://warthunder.com/en/tournament/replay/<id>`")
 			return
-		replay = await ThunderAPI.replay.results(REPLAY_URL_REGEX.group(1))
+		try:
+			replay = await ThunderAPI.replay.results(REPLAY_URL_REGEX.group(1))
+		except (ClientError, TimeoutError, ValueError):
+			_logger.exception("Could not retrieve the replay for a member report")
+			await interaction.edit_original_response(content = "Could not get the replay data. Please try again later.")
+			return
 		for player in {**replay.team1, **replay.team2}:
 			if int(player) == member.gaijin_id:
 				break

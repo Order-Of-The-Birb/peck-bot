@@ -141,16 +141,16 @@ class GuildConfigTests(unittest.IsolatedAsyncioTestCase):
 		stats = SimpleNamespace(rating=501, battles=4, ground_kills=3, air_kills=2, deaths=1)
 		result = SimpleNamespace(tag="TAG", name="Squad", pos=10, stats=stats)
 		async def guilds():
-			for squadron, channel in [(1, None), (None, score), (2, score), (3, score)]:
+			for squadron, channel in [(1, None), (None, score), (2, score), (3, score), (4, score)]:
 				yield SimpleNamespace(squadron=squadron, get=lambda _, ch=channel: ch)
 		bot = Mock(wait_until_ready=AsyncMock())
 		with (
 			patch.object(config.GuildConfig, "guilds", guilds),
 			patch.object(config.Client, "BOT", bot),
-			patch.object(thunderapi.clan, "leaderboardPos", AsyncMock(side_effect=(None, result))) as rank,
+			patch.object(thunderapi.clan, "leaderboardPos", AsyncMock(side_effect=(TimeoutError(), None, result))) as rank,
 		):
 			await SQBCog.sqb_post.coro(Mock())
-		self.assertEqual([args.args[0] for args in rank.await_args_list], [2, 3])
+		self.assertEqual([args.args[0] for args in rank.await_args_list], [2, 3, 4])
 		score.send.assert_awaited_once()
 
 	async def test_news_skips_unconfigured_forum_and_uses_optional_ping(self):

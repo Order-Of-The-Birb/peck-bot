@@ -98,6 +98,22 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
 		retry.edit_original_response.assert_awaited_once_with(view=view)
 		self.assertEqual(view.find_item(1).options[0].value, "25")
 
+	async def test_report_modal_handles_replay_outage(self):
+		modal, interaction = ReportModal(), self.interaction()
+		modal.user = Mock(component=SimpleNamespace(value="Pilot"))
+		modal.replayURL = Mock(component=SimpleNamespace(value="https://warthunder.com/en/tournament/replay/abc123"))
+		self.management.get.return_value = (Mock(username="Pilot", status="active"),)
+		with (
+			patch("utils.thunderapi.replay.results", side_effect=ClientConnectionError()) as replay,
+			self.assertLogs("bot.cogs.normal.modals", "ERROR"),
+		):
+			await modal.on_submit(interaction)
+		replay.assert_awaited_once_with("abc123")
+		interaction.edit_original_response.assert_awaited_once_with(
+			content="Could not get the replay data. Please try again later."
+		)
+		self.guild.get.assert_not_called()
+
 	async def test_report_modal_stops_before_checking_replay_on_outage(self):
 		modal, interaction = ReportModal(), self.interaction()
 		modal.user = Mock(component=SimpleNamespace(value="Pilot"))

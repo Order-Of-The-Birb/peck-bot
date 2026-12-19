@@ -55,7 +55,7 @@ class ClipRequestTests(unittest.IsolatedAsyncioTestCase):
             starter_message=SimpleNamespace(content="- Lip\n- Pilot\n- Red Fox\n- Clips"),
         )
         config = self.forum_config([target], [])
-        for request in ("nobody clips", "copilot clips", "red foxes clips"):
+        for request in ("clips for <@&123>", "nobody clips", "copilot clips", "red foxes clips"):
             self.assertIsNone(await find_clip_channel(config, request))
         for request in ("Lip clips", "clips for Pilot!", "Red Fox clips"):
             self.assertIs(await find_clip_channel(config, request), target)

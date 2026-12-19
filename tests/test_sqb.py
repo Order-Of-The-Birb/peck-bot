@@ -254,7 +254,14 @@ class SQBTests(unittest.IsolatedAsyncioTestCase):
 		self.recipient.send.assert_not_awaited()
 
 	async def test_bracket_outages_are_distinct_from_no_active_session(self):
-		for result in (http_error(503), ClientConnectionError(), TimeoutError(), {"bracket": {}}):
+		now = datetime.now(UTC)
+		week = {"br": 7.0, "start": now, "end": now + timedelta(days=1)}
+		naive = now.replace(tzinfo=None)
+		for result in (
+			http_error(503), ClientConnectionError(), TimeoutError(), {"bracket": {}},
+			{"bracket": week, "start": naive, "end": week["end"]},
+			{"bracket": {**week, "end": naive}},
+		):
 			with (
 				self.subTest(result=result),
 				patch.object(thunderapi, "_get_json", side_effect=[result]),

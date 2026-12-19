@@ -1,6 +1,4 @@
-from datetime import datetime
-
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 
 class MemberModel(BaseModel):
@@ -56,14 +54,14 @@ class ClanSearchModel(BaseModel):
 	region: str
 
 class SQBTimeBracket(BaseModel):
-	start: datetime
-	end: datetime
+	start: AwareDatetime
+	end: AwareDatetime
 	br: float
 
 class CurrentSQBBracket(BaseModel):
 	bracket: SQBTimeBracket
-	start: datetime | None = None
-	end: datetime | None = None
+	start: AwareDatetime | None = None
+	end: AwareDatetime | None = None
 
 class ClanLeaderboardModel(BaseModel):
 	class ClanStatsModel(BaseModel):
