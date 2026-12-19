@@ -95,6 +95,9 @@ def _mode(value: str) -> str:
 
 def match_vehicle_followup(prompt: str, vehicles: tuple[VehicleChoice, ...]) -> Lookup | None:
     question = " ".join(prompt.lower().replace("’", "'").split()).rstrip("?.!")
+    # A bare "SB" can also mean squadron battles. Leave it for clarification.
+    if question == "sb":
+        return None
     if len(vehicles) == 1 and (match := _CHANGE_MODE.fullmatch(question)):
         return Lookup("get_vehicle_br", vehicles[0].identifier, _mode(match["mode"]))
     if vehicle_question := _VEHICLE_QUESTION.fullmatch(question):

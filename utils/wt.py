@@ -15,7 +15,6 @@ if __name__ == "__main__":
 	from os import path
 	from sys import path as sys_path
 	sys_path.append(path.abspath(path.join(path.dirname(__file__), '..')))
-from utils.time import discord_timestamp, sqb_brackets, timestampTypes
 from utils.generic import httperror
 from utils.squadron import SQB_RANK_SEARCH_LIMIT, squadron_member_rows, squadron_url
 from utils.sqb import SQB_SCHEDULE_HEADERS, SQB_SCHEDULE_TTL, SQB_SCHEDULE_URL, parse_sqb_season, sqbBracket

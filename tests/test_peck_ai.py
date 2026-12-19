@@ -123,11 +123,25 @@ class DiscordLookupTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(wiki.await_args.args[1], "jet_1")
         self.ai.answer.assert_not_awaited()
 
+        await self.converse("SB?", selected)
+        self.ai.answer.assert_awaited_once()
         await self.converse("How does that compare to the SQB cap?", switched)
         history = self.ai.answer.await_args.kwargs["history"]
         self.assertIn("vehicle_id=jet_2", history[-1][1])
         self.assertIn("mode=SB", history[-1][1])
         self.assertNotIn("12.0", history[-1][1])
+
+    async def test_ambiguous_choices_keep_ids_for_model_followups_only(self):
+        ambiguous = {"status": "ambiguous", "candidates": [
+            {"vehicle": "Jet A", "vehicle_id": "jet_1", "premium": True},
+            {"vehicle": "Jet B", "vehicle_id": "jet_2", "premium": True},
+        ]}
+        with patch("modules.peck_ai.get_vehicle_br", return_value=ambiguous):
+            options = await self.converse("What BR is the Jet?")
+            self.assertNotIn("jet_1", options.content)
+            await self.converse("the premium one", options)
+        history = self.ai.answer.await_args.kwargs["history"]
+        self.assertIn("1. vehicle_id=jet_1, 2. vehicle_id=jet_2", history[-1][1])
 
     async def test_only_the_selected_branch_and_last_three_pairs_reach_airbot(self):
         with patch("modules.peck_ai.get_vehicle_br", return_value={"status": "not_found"}):
@@ -383,6 +397,20 @@ class AirbotToolTests(unittest.IsolatedAsyncioTestCase):
                 await self.ai.answer("When?", history=(("Last question", stamp),))
             self.assertIn(stamp, await self.ai.answer("When?"))
 
+    async def test_timestamp_style_can_change_but_epoch_cannot(self):
+        for stamp in ("<t:123:R>", "<t:123>", "<t:123:F> <t:124:F>"):
+            batch = self.batch(self.tool("week", "get_sqb_brackets"))
+            with (
+                self.subTest(stamp=stamp),
+                patch.object(self.ai, "_complete", side_effect=[batch, {"message": {"content": stamp}}]),
+                patch("modules.peck_ai.get_sqb_brackets", return_value={"discord_start": "<t:123:F>"}),
+            ):
+                if "124" in stamp:
+                    with self.assertRaises(PeckAIError):
+                        await self.ai.answer("When?")
+                else:
+                    self.assertEqual(await self.ai.answer("When?"), stamp)
+
     async def test_connect_retry_reuses_lookups_and_does_not_replay_a_sent_request(self):
         batch = self.batch(self.tool("rank"))
         final = {"message": {"content": "Rank 42"}}
@@ -443,6 +471,7 @@ class AirbotToolTests(unittest.IsolatedAsyncioTestCase):
             {**self.batch(self.tool("a")), "finish_reason": "length"},
             self.batch(self.tool("a"), self.tool("a")),
             self.batch(self.tool("a"), self.tool("b", args="broken")),
+            self.batch(self.tool("a"), self.tool("b", args="[]")),
             self.batch(*(self.tool(str(i)) for i in range(5))),
             {"message": {"content": "<think>unfinished"}},
             {"message": {"content": "<tool_call>internal</tool_call>"}},
@@ -456,6 +485,17 @@ class AirbotToolTests(unittest.IsolatedAsyncioTestCase):
             ):
                 await self.ai.answer("question")
             lookup.assert_not_awaited()
+
+    async def test_duplicate_id_in_later_round_rejects_entire_batch(self):
+        first = self.batch(self.tool("a"))
+        second = self.batch(self.tool("b", "get_sqb_today"), self.tool("a"))
+        with (
+            patch.object(self.ai, "_complete", side_effect=[first, second]),
+            patch.object(self.ai, "_run_lookup", return_value={"status": "ok"}) as lookup,
+            self.assertRaisesRegex(PeckAIError, "duplicated"),
+        ):
+            await self.ai.answer("Compare")
+        lookup.assert_awaited_once()
 
     async def test_mixed_failure_still_passes_successful_facts_to_model(self):
         batch = self.batch(self.tool("rank"), self.tool("time", "get_sqb_today"))

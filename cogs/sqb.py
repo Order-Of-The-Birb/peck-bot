@@ -99,14 +99,14 @@ class SQBCog(commands.GroupCog, group_name="sqb"):
 			rn_since_midnight = rn.hour * 60 + rn.minute
 			closest = None
 			smallest_diff = float("inf")
-			for _start, end in wtUtil.sqb_brackets:
+			for _start, end in timeUtil.sqb_brackets:
 				start_since_midnight = _start.hour*60
 				diff = start_since_midnight-rn_since_midnight
 				if diff >= 0 and diff < smallest_diff:
 					smallest_diff = diff
 					closest = (_start, end)
 			if closest is None:
-				closest = wtUtil.sqb_brackets[0]
+				closest = timeUtil.sqb_brackets[0]
 			_time = closest[0]
 			if _time < rn: _date += timedelta(days=1)
 		else:
@@ -125,14 +125,14 @@ class SQBCog(commands.GroupCog, group_name="sqb"):
 				return
 		planned_end_date = _date
 		bracket_end_time = None
-		for bracket_start, bracket_end in wtUtil.sqb_brackets:
+		for bracket_start, bracket_end in timeUtil.sqb_brackets:
 			if bracket_start <= _time < bracket_end:
 				bracket_end_time = bracket_end
 				break
 		if bracket_end_time is None:
-			next_bracket = next((i for i in wtUtil.sqb_brackets if _time < i[0]), None)
+			next_bracket = next((i for i in timeUtil.sqb_brackets if _time < i[0]), None)
 			if next_bracket is None:
-				bracket_end_time = wtUtil.sqb_brackets[0][1]
+				bracket_end_time = timeUtil.sqb_brackets[0][1]
 				planned_end_date = _date + timedelta(days=1)
 			else:
 				bracket_end_time = next_bracket[1]

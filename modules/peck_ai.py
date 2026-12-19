@@ -68,6 +68,7 @@ zone or a UTC offset. Copy the tool's Discord timestamp strings exactly so Disco
 When asked when SQB starts, give the upcoming window's discord_start. If a window is active,
 also say when it started using its discord_start. Include a start time even during an active window.
 If timezone_source is utc_fallback, calendar-day selection is in UTC. Say so if it affects the answer.
+For a bare "SB" follow-up, ask whether they mean Simulator Battles or Squadron Battles.
 If the user asks for a named mode, report that mode. Otherwise show the available AB, RB, and SB ratings.
 "next SQB cap" means the next play window unless the user specifies a bracket or week.
 For each follow-up get fresh tool data before giving any BR, date, timestamp or rank.
@@ -171,7 +172,7 @@ def _default_zone(timezone: str | int | None) -> tuple[str, str]:
     return "UTC", "utc_fallback"
 
 
-def _validated_calls(calls: list) -> list[dict]:
+def _validated_calls(calls: list, seen_ids: set[str]) -> list[dict]:
     """Check the whole batch before any lookup and normalize equivalent JSON arguments."""
     validated = []
     for call in calls:
@@ -181,21 +182,30 @@ def _validated_calls(calls: list) -> list[dict]:
                 or not isinstance(name, str) or not 0 < len(name) <= 64
                 or not isinstance(arguments, str) or len(arguments) > 2048):
             raise PeckAIError("Airbot returned an invalid tool call.")
+        parsed = json.loads(arguments)
+        if not isinstance(parsed, dict):
+            raise PeckAIError("Airbot returned invalid tool arguments.")
+        if call_id in seen_ids:
+            raise PeckAIError("Airbot duplicated a tool call ID.")
+        seen_ids.add(call_id)
         validated.append({
             "id": call_id, "type": "function",
-            "function": {"name": name, "arguments": json.dumps(json.loads(arguments), sort_keys=True)},
+            "function": {"name": name, "arguments": json.dumps(parsed, sort_keys=True)},
         })
-    if len({call["id"] for call in validated}) != len(validated):
-        raise PeckAIError("Airbot duplicated a tool call ID.")
     return validated
+
+
+_DISCORD_TIME = re.compile(r"<t:(-?\d+)(?::[A-Za-z])?>")
 
 
 def _visible_answer(content: object, messages: list[dict]) -> str:
     if isinstance(content, str):
         text = re.sub(r"<think>.*?</think>", "", content, flags=re.DOTALL | re.IGNORECASE).strip()
-        # A valid-looking Discord timestamp can still be a fabricated time or a stale quote.
-        for stamp in re.findall(r"<t:-?\d+(?::[A-Za-z])?>", text):
-            if not any(stamp in message["content"] for message in messages if message["role"] == "tool"):
+        # Discord display styles can change, but the instant must come from this question's tools.
+        if epochs := set(_DISCORD_TIME.findall(text)):
+            verified = {epoch for message in messages if message["role"] == "tool"
+                        for epoch in _DISCORD_TIME.findall(message["content"])}
+            if not epochs <= verified:
                 raise PeckAIError("Airbot returned an unverified timestamp.")
         if text and not re.search(r"</?(?:think|tool_call|tool_response)\b|<\|im_(?:start|end)\|>", text, re.IGNORECASE):
             return text
@@ -317,6 +327,7 @@ class PeckAI:
         messages.append({"role": "user", "content": prompt})
 
         remaining = MAX_TOOL_CALLS
+        seen_ids: set[str] = set()
         results: dict[tuple[str, str], dict] = {}
         for round_number in range(MAX_ROUNDS):
             allow_tools = round_number < MAX_ROUNDS - 1 and remaining > 0
@@ -336,7 +347,7 @@ class PeckAI:
             if not allow_tools or not isinstance(calls, list) or len(calls) > min(MAX_BATCH, remaining):
                 raise PeckAIError("Airbot exceeded its tool budget.")
 
-            calls = _validated_calls(calls)
+            calls = _validated_calls(calls, seen_ids)
             remaining -= len(calls)
             keys = [(call["function"]["name"], call["function"]["arguments"]) for call in calls]
             # Independent lookups can overlap. Share results only within this question, keeping every call ID.
@@ -345,6 +356,7 @@ class PeckAI:
                 remaining = 0  # A repeated batch gets one final answer without further tools.
             fetched = await asyncio.gather(*(self._call_tool(fn, default_timezone) for fn in pending.values()))
             results.update(zip(pending, fetched))
+            # Keep useful facts from earlier rounds even if every lookup in this batch failed.
             if all(result.get("status") == "lookup_failed" for result in results.values()):
                 return LOOKUP_ERROR
             messages.append({"role": "assistant", "content": None, "tool_calls": calls})

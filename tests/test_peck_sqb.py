@@ -16,6 +16,12 @@ class SquadronBattleScheduleTests(unittest.IsolatedAsyncioTestCase):
             </p></div>
         """))
 
+    def test_score_posts_run_thirty_minutes_after_each_session(self):
+        from cogs.tasks import Tasks
+        from utils.time import sqb_brackets
+
+        self.assertEqual(Tasks.sqb_post.time, [end.replace(minute=30, tzinfo=UTC) for _, end in sqb_brackets])
+
     def test_active_and_next_windows_can_have_different_caps_on_the_same_local_day(self):
         now = datetime(2026, 11, 15, 18, tzinfo=UTC)
         data = _describe_day(now, timezone(timedelta(hours=9)), self.season)

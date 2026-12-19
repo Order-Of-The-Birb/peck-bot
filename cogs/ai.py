@@ -52,6 +52,9 @@ class _Turn:
 				f"Looked up vehicle_id={vehicle.identifier}, mode={vehicle.mode or 'all'}. "
 				"Use get_vehicle_br for current ratings."
 			)
+		if self.vehicles:
+			choices = ", ".join(f"{i}. vehicle_id={v.identifier}" for i, v in enumerate(self.vehicles, 1))
+			return self.question, f"{self.reply}\n{choices}"
 		return self.question, self.reply
 
 

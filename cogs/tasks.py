@@ -10,7 +10,7 @@ if TYPE_CHECKING:
 # owner_only, officer_only, members_only, debug_only
 from utils.bot import ChannelIDs, RoleIDs, debug_only
 #import utils.generic as genericUtil
-#import utils.time as timeUtil
+import utils.time as timeUtil
 import utils.wt as wtUtil
 
 # "utils.generic", "utils.time", "utils.wt"
@@ -82,7 +82,7 @@ class Tasks(commands.Cog):
 				channel.last_seen_person_time=datetime.now(UTC).timestamp()
 		self.logger.debug("VC check complete")
 	
-	@tasks.loop(time=(time(hour=wtUtil.sqb_brackets[0][1].hour, minute=30, tzinfo=UTC), time(hour=wtUtil.sqb_brackets[1][1].hour, minute=30, tzinfo=UTC))) # 30 minute delay to account for last-second matches
+	@tasks.loop(time=(time(hour=timeUtil.sqb_brackets[0][1].hour, minute=30, tzinfo=UTC), time(hour=timeUtil.sqb_brackets[1][1].hour, minute=30, tzinfo=UTC))) # 30 minute delay to account for last-second matches
 	async def sqb_post(self):
 		self.logger.debug("Running sqb_post")
 		await self.bot.wait_until_ready()
