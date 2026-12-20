@@ -470,8 +470,6 @@ class AirbotToolTests(unittest.IsolatedAsyncioTestCase):
         for answer in (
             {**self.batch(self.tool("a")), "finish_reason": "length"},
             self.batch(self.tool("a"), self.tool("a")),
-            self.batch(self.tool("a"), self.tool("b", args="broken")),
-            self.batch(self.tool("a"), self.tool("b", args="[]")),
             self.batch(*(self.tool(str(i)) for i in range(5))),
             {"message": {"content": "<think>unfinished"}},
             {"message": {"content": "<tool_call>internal</tool_call>"}},
@@ -482,6 +480,18 @@ class AirbotToolTests(unittest.IsolatedAsyncioTestCase):
                 patch.object(self.ai, "_complete", return_value=answer),
                 patch.object(self.ai, "_run_lookup") as lookup,
                 self.assertRaises(PeckAIError),
+            ):
+                await self.ai.answer("question")
+            lookup.assert_not_awaited()
+
+    async def test_invalid_tool_arguments_reject_entire_batch_with_specific_error(self):
+        for args in ("broken", "[]"):
+            answer = self.batch(self.tool("a"), self.tool("b", args=args))
+            with (
+                self.subTest(args=args),
+                patch.object(self.ai, "_complete", return_value=answer),
+                patch.object(self.ai, "_run_lookup") as lookup,
+                self.assertRaisesRegex(PeckAIError, "invalid tool arguments"),
             ):
                 await self.ai.answer("question")
             lookup.assert_not_awaited()

@@ -182,7 +182,10 @@ def _validated_calls(calls: list, seen_ids: set[str]) -> list[dict]:
                 or not isinstance(name, str) or not 0 < len(name) <= 64
                 or not isinstance(arguments, str) or len(arguments) > 2048):
             raise PeckAIError("Airbot returned an invalid tool call.")
-        parsed = json.loads(arguments)
+        try:
+            parsed = json.loads(arguments)
+        except json.JSONDecodeError as exc:
+            raise PeckAIError("Airbot returned invalid tool arguments.") from exc
         if not isinstance(parsed, dict):
             raise PeckAIError("Airbot returned invalid tool arguments.")
         if call_id in seen_ids:
