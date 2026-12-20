@@ -33,9 +33,21 @@ class NormalCog(commands.Cog):
 	@Client.guild_only()
 	async def report(self, interaction: ext.Interaction):
 		await interaction.response.defer(thinking = True)
-		await interaction.edit_original_response(
-			view = await Modals.ReportView.create(interaction)
-		)
+		management = interaction.extras["config"].management
+		if management is None:
+			await interaction.edit_original_response(content = Config.MANAGEMENT_NOT_CONFIGURED)
+			return
+		view = Modals.ReportView(management)
+		try:
+			has_members = await view.change_page(1)
+		except Config.MANAGEMENT_ERRORS:
+			self.logger.exception("Could not load squadron members for a report")
+			await interaction.edit_original_response(content = Config.MANAGEMENT_UNAVAILABLE)
+			return
+		if not has_members:
+			await interaction.edit_original_response(content = "No squadron members found.")
+			return
+		await interaction.edit_original_response(view = view)
 
 	@discord.app_commands.command()
 	async def info(self, interaction:ext.Interaction):
@@ -104,10 +116,16 @@ class NormalCog(commands.Cog):
 			return
 		management = config.management
 		if management is None:
-			await interaction.edit_original_response(content = "This server's management token is not yet configured.")
+			await interaction.edit_original_response(content = Config.MANAGEMENT_NOT_CONFIGURED)
 			return
 
-		if not (db_user := await management.get(discord_id = user.id)):
+		try:
+			db_user = await management.get(discord_id = user.id)
+		except Config.MANAGEMENT_ERRORS:
+			self.logger.exception("Could not look up War Thunder accounts for /request_user")
+			await interaction.edit_original_response(content = Config.MANAGEMENT_UNAVAILABLE)
+			return
+		if not db_user:
 			await interaction.edit_original_response(content = "User not found")
 			return
 		await interaction.edit_original_response(content = f"Account(s) found: \n{"\n".join(f"- {i.username}" for i in db_user)}")

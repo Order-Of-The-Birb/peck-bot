@@ -2,6 +2,7 @@ import logging
 import re
 
 import discord
+from aiohttp import ClientError
 
 import bot.config as Config
 import bot.extensions as ext
@@ -73,14 +74,19 @@ class ReportModal(discord.ui.Modal, title = "Report user"):
 			return
 		management = config.management
 		if management is None:
-			await interaction.edit_original_response(content = "This server's management token is not yet configured.")
+			await interaction.edit_original_response(content = Config.MANAGEMENT_NOT_CONFIGURED)
 			return
 
 		url:str = self.replayURL.component.value.strip().rstrip("/")
 		report_category:discord.ui.Select = self.find_item(69)
 
 		username:str = self.user.component.value.strip()
-		members = await management.get(username = username)
+		try:
+			members = await management.get(username = username)
+		except Config.MANAGEMENT_ERRORS:
+			_logger.exception("Could not look up the reported squadron member")
+			await interaction.edit_original_response(content = Config.MANAGEMENT_UNAVAILABLE)
+			return
 		for member in members:
 			if member.username != username:
 				continue
@@ -97,7 +103,12 @@ class ReportModal(discord.ui.Modal, title = "Report user"):
 		if not REPLAY_URL_REGEX:
 			await interaction.edit_original_response(content = "**Invalid replay URL format.** Please use a valid War Thunder replay link: `https://warthunder.com/en/tournament/replay/<id>`")
 			return
-		replay = await ThunderAPI.replay.results(REPLAY_URL_REGEX.group(1))
+		try:
+			replay = await ThunderAPI.replay.results(REPLAY_URL_REGEX.group(1))
+		except (ClientError, TimeoutError, ValueError):
+			_logger.exception("Could not retrieve the replay for a member report")
+			await interaction.edit_original_response(content = "Could not get the replay data. Please try again later.")
+			return
 		for player in {**replay.team1, **replay.team2}:
 			if int(player) == member.gaijin_id:
 				break
@@ -143,51 +154,39 @@ class ReportView(discord.ui.LayoutView):
 			)
 		)
 	)
-	config: Config.GuildConfig
 	current_page: int = 1
-	max_number: int = -1
-	def __init__(self):
+	def __init__(self, management: Config.GuildConfig._Management):
 		super().__init__(timeout = 600)
+		self.management = management
 		self.find_item(1).callback = self.submit
 		self.find_item(2).callback = self.pgdown
 		self.find_item(3).callback = self.pgup
-	@classmethod
-	async def create(cls, interaction: ext.Interaction):
-		self = cls()
-		self.config = interaction.extras["config"]
-		await self.change_page()
-		return self
 	async def submit(self, interaction: discord.Interaction):
 		pass # TODO: Implement
 	async def pgup(self, interaction: discord.Interaction):
-		await interaction.response.defer()
-		self.current_page += 1
-		if self.max_number != -1 and self.current_page >= self.max_number:
-			self.current_page = self.max_number -1
-			self.find_item(3).disabled = True
-			await interaction.edit_original_response(view = self)
-			return
-		self.find_item(2).disabled = False
-		await self.change_page()
-		await interaction.edit_original_response(view = self)
+		await self._navigate(interaction, self.current_page + 1)
 	async def pgdown(self, interaction: discord.Interaction):
+		await self._navigate(interaction, self.current_page - 1)
+	async def _navigate(self, interaction: discord.Interaction, page: int):
 		await interaction.response.defer()
-		self.current_page -= 1
-		if self.current_page == 1:
-			self.find_item(2).disabled = True
-		self.find_item(3).disabled = False
-		await self.change_page()
-		await interaction.edit_original_response(view = self)
-	async def change_page(self):
-		users = await self.config.management.query(self.current_page, status = Config.GuildConfig._Management.Entry.Status.MEMBER, per_page = 25, sort_by = Config.GuildConfig._Management.SortFields.NAME)
-		if not users and self.current_page != 1:
-			self.current_page -= 1
-			self.max_number = self.current_page-1
-			self.find_item(3).disabled = True
+		try:
+			has_members = await self.change_page(page)
+		except Config.MANAGEMENT_ERRORS:
+			_logger.exception("Could not load squadron members for report page %s", page)
+			await interaction.followup.send(Config.MANAGEMENT_UNAVAILABLE, ephemeral = True)
 			return
-		if len(users) < 25:
-			if self.max_number == -1:
-				self.max_number = self.current_page
+		if not has_members:
 			self.find_item(3).disabled = True
+		await interaction.edit_original_response(view = self)
+	async def change_page(self, page: int) -> bool:
+		# Leave the visible page and its controls intact if the lookup fails.
+		users = await self.management.query(page, status = Config.GuildConfig._Management.Entry.Status.MEMBER,
+			per_page = 25, sort_by = Config.GuildConfig._Management.SortFields.NAME)
+		if not users:
+			return False
+		self.current_page = page
+		self.find_item(2).disabled = page == 1
+		self.find_item(3).disabled = len(users) < 25
 		select: discord.ui.Select = self.find_item(1)
-		select.options = [discord.SelectOption(label = f"{u.username} ({u.gaijin_id})", value = u.gaijin_id) for u in users]
+		select.options = [discord.SelectOption(label = f"{u.username} ({u.gaijin_id})", value = str(u.gaijin_id)) for u in users]
+		return True

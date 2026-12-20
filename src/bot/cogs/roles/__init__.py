@@ -29,12 +29,6 @@ class RolesCog(commands.GroupCog, group_name = "role"):
 	])
 	async def get_role(self, interaction:ext.Interaction, role:int):
 		await interaction.response.defer(thinking = True)
-		if role in [2]:
-			management = interaction.extras["config"].management
-			if management is None:
-				await interaction.edit_original_response(content = "This server's management token is not yet configured.")
-				return
-
 		if role == 1:
 			pingrole = interaction.extras["config"].get(Config.Roles.PING)
 			if pingrole in interaction.user.roles:
@@ -43,7 +37,16 @@ class RolesCog(commands.GroupCog, group_name = "role"):
 			await interaction.user.add_roles(pingrole)
 			await interaction.edit_original_response(content = f"You have been given the {pingrole.mention} role.")
 		elif role == 2:
-			main_profile = await management.get(discord_id = interaction.user.id)
+			management = interaction.extras["config"].management
+			if management is None:
+				await interaction.edit_original_response(content = Config.MANAGEMENT_NOT_CONFIGURED)
+				return
+			try:
+				main_profile = await management.get(discord_id = interaction.user.id)
+			except Config.MANAGEMENT_ERRORS:
+				self.logger.exception("Could not check squadron membership for the old timer role")
+				await interaction.edit_original_response(content = Config.MANAGEMENT_UNAVAILABLE)
+				return
 			if not main_profile:
 				await interaction.edit_original_response(content = "You aren't registered in the squadron member list.")
 				return
@@ -54,9 +57,9 @@ class RolesCog(commands.GroupCog, group_name = "role"):
 				await interaction.edit_original_response(content = "You seem to not have a join date saved in the database. Please contact an admin about this.")
 			elif interaction.user.get_role(old_timer.id) is not None:
 				await interaction.edit_original_response(content = "You already seem to have the role.")
-			elif main_profile.joined_at > x_time_ago:
+			elif main_profile.joined_at.date() > x_time_ago:
 				await interaction.edit_original_response(content = "You haven't been in the squadron for a year yet!")
-			elif main_profile.joined_at <= x_time_ago:
+			else:
 				await interaction.user.add_roles(old_timer, reason = "User is an old timer")
 				await interaction.edit_original_response(content = "Role given.")
 				embed = discord.Embed(title = "Old timer role promotion")
