@@ -5,8 +5,12 @@ from dataclasses import dataclass
 
 from discord.utils import escape_markdown
 
-from utils.squadron import PECK_SQUADRON_NAME, SQB_RANK_SEARCH_LIMIT, SQB_RANK_SOURCE_URL, squadron_url
-
+from utils.squadron import (
+    PECK_SQUADRON_NAME,
+    SQB_RANK_SEARCH_LIMIT,
+    SQB_RANK_SOURCE_URL,
+    squadron_url,
+)
 
 LOOKUP_ERROR = "I couldn’t complete that War Thunder lookup right now. Try again later."
 
@@ -24,19 +28,32 @@ _SQB_QUESTIONS = (
 )
 _SQB_TIMING = re.compile(rf"when does (?:it|{_SQB}) start(?: in my local time)?", re.IGNORECASE)
 _MODE = r"(?:arcade|realistic|simulator)(?: battles)?|ab|rb|sb"
-_VEHICLE_QUESTIONS = (
-    re.compile(r"what(?:'s| is) (?:the )?(?:br|battle rating) (?:of|for) (?:the )?(?P<vehicle>.+)", re.IGNORECASE),
-    re.compile(r"what (?:br|battle rating) is (?:the )?(?P<vehicle>.+)", re.IGNORECASE),
+_VEHICLE_QUESTION = re.compile(
+    r"(?:what(?:'s| is) (?:the )?(?:br|battle rating) (?:of|for)|what (?:br|battle rating) is) "
+    r"(?:the )?(?P<vehicle>.+)", re.IGNORECASE,
 )
 _MODE_SUFFIX = re.compile(rf" in (?P<mode>{_MODE})$", re.IGNORECASE)
+_NEEDS_CONTEXT = re.compile(
+    rf"\b(?:and|or|vs|versus|compared|compare|than|also|{_SQB}|that|this|those|these|them|both)\b"
+    r"|^it(?:$|\s+(?!\d))|\bone$|[?,;&]",
+    re.IGNORECASE,
+)
+_ORDINALS = ("first", "second", "third", "fourth", "fifth", "1st", "2nd", "3rd", "4th", "5th")
+_SELECTION = re.compile(
+    rf"(?:the )?(?P<choice>{'|'.join(_ORDINALS)}|#?[1-5]|premium|last)(?: one)?(?: in (?P<mode>{_MODE}))?",
+    re.IGNORECASE,
+)
+_CHANGE_MODE = re.compile(
+    rf"(?:(?:and|what about|how about|what br is (?:it|that)) )?(?:in )?(?P<mode>{_MODE})", re.IGNORECASE,
+)
 _SCHEDULE_TIME = re.compile(r"<t:\d{1,12}:F>")
 _RATING = re.compile(r"\d{1,2}(?:\.\d)?")
 _PECK = r"(?:our squadron|peck(?: squadron)?|order of the birb)"
 _PECK_SUBJECT = rf"(?:we|{_PECK})"
 _LEADERBOARD = r"(?:the )?(?:war ?thunder(?:'s)? )?(?:(?:overall|global|realistic) )*(?:(?:sqb|squadron battles|squadron) )?leaderboard"
 _RANK_QUESTIONS = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
-    rf"what(?:'s| is) (?:the )?(?:current )?{_PECK}(?:'s)? (?:overall )?"
-    r"(?:(?:sqb|squadron battles|(?:squadron )?leaderboard) )?(?:rank|position|placement)",
+    (rf"what(?:'s| is) (?:the )?(?:current )?{_PECK}(?:'s)? (?:overall )?"
+     r"(?:(?:sqb|squadron battles|(?:squadron )?leaderboard) )?(?:rank|position|placement)"),
     rf"what(?:'s| is) (?:the )?(?:current )?(?:rank|position|placement) (?:of|for) {_PECK}(?: on {_LEADERBOARD})?",
     rf"where (?:is|are|do|does) {_PECK_SUBJECT}(?: (?:rank(?:ed)?|placed|stand))? (?:on|in) {_LEADERBOARD}",
     rf"(?:i want to know )?on {_LEADERBOARD}(?: (?:on|in) war ?thunder)?, where {_PECK_SUBJECT} (?:is|are) (?:ranked|placed)",
@@ -58,6 +75,51 @@ class Lookup:
     limit: int | None = None
 
 
+@dataclass(frozen=True)
+class VehicleChoice:
+    identifier: str
+    mode: str | None
+    premium: bool
+
+
+@dataclass(frozen=True)
+class LookupReply:
+    text: str
+    # Keep verified vehicle IDs in the order shown, so a selection can go straight to the Wiki.
+    vehicles: tuple[VehicleChoice, ...] = ()
+
+
+def _mode(value: str) -> str:
+    return {"arcade": "AB", "realistic": "RB", "simulator": "SB"}.get(value.lower().split()[0], value.upper())
+
+
+def match_vehicle_followup(prompt: str, vehicles: tuple[VehicleChoice, ...]) -> Lookup | None:
+    question = " ".join(prompt.lower().replace("’", "'").split()).rstrip("?.!")
+    # A bare "SB" can also mean squadron battles. Leave it for clarification.
+    if question == "sb":
+        return None
+    if len(vehicles) == 1 and (match := _CHANGE_MODE.fullmatch(question)):
+        return Lookup("get_vehicle_br", vehicles[0].identifier, _mode(match["mode"]))
+    if vehicle_question := _VEHICLE_QUESTION.fullmatch(question):
+        question = vehicle_question["vehicle"]
+    if len(vehicles) > 1 and (match := _SELECTION.fullmatch(question)):
+        choice = match["choice"].lstrip("#")
+        if choice == "premium":
+            matches = [vehicle for vehicle in vehicles if vehicle.premium]
+            if len(matches) != 1:
+                return None
+            selected = matches[0]
+        elif choice == "last":
+            selected = vehicles[-1]
+        else:
+            index = int(choice[0]) - 1 if choice[0].isdigit() else _ORDINALS.index(choice)
+            if index >= len(vehicles):
+                return None
+            selected = vehicles[index]
+        return Lookup("get_vehicle_br", selected.identifier, _mode(match["mode"]) if match["mode"] else selected.mode)
+    return None
+
+
 def match_lookup(prompt: str) -> Lookup | None:
     question = " ".join(prompt.replace("’", "'").split()).rstrip("?.!")
     if any(pattern.fullmatch(question) for pattern in _RANK_QUESTIONS):
@@ -71,19 +133,14 @@ def match_lookup(prompt: str) -> Lookup | None:
     ):
         return Lookup("get_sqb_today")
 
-    for pattern in _VEHICLE_QUESTIONS:
-        match = pattern.fullmatch(question)
-        if match is None:
-            continue
+    if match := _VEHICLE_QUESTION.fullmatch(question):
         vehicle = match["vehicle"]
-        if "?" in vehicle or re.match(rf"(?:the )?{_SQB}\b", vehicle, re.IGNORECASE):
+        if _NEEDS_CONTEXT.search(vehicle) or _SELECTION.fullmatch(vehicle):
             return None
         mode_match = _MODE_SUFFIX.search(vehicle)
         mode = None
         if mode_match:
-            mode = {"arcade": "AB", "realistic": "RB", "simulator": "SB"}.get(
-                mode_match["mode"].lower().split()[0], mode_match["mode"].upper(),
-            )
+            mode = _mode(mode_match["mode"])
             vehicle = vehicle[:mode_match.start()]
         if 2 <= len(vehicle) <= 80:
             return Lookup("get_vehicle_br", vehicle, mode)
@@ -169,7 +226,10 @@ def _format_vehicle(result: dict, mode: str | None) -> str:
             if description := candidate.get("description"):
                 name += f" ({escape_markdown(description)})"
             names.append(name)
-        return f"Which vehicle did you mean: {'; '.join(names)}?" if names else "Which vehicle did you mean?"
+        if not names:
+            return "Which vehicle did you mean?"
+        choices = "\n".join(f"{i}. {name}" for i, name in enumerate(names, 1))
+        return f"Which vehicle did you mean? Reply with a number.\n{choices}"
     if status == "not_found":
         return "I couldn’t find that vehicle in the War Thunder Wiki. Try its full in-game name."
     if status != "ok":
@@ -204,3 +264,14 @@ def format_lookup(lookup: Lookup, result: dict) -> str:
     if lookup.tool == "get_sqb_leaderboard":
         return _format_sqb_members(result)
     return _format_vehicle(result, lookup.mode)
+
+
+def lookup_reply(lookup: Lookup, result: dict) -> LookupReply:
+    text = format_lookup(lookup, result)
+    if lookup.tool != "get_vehicle_br" or result.get("status") not in ("ok", "ambiguous"):
+        return LookupReply(text)
+    rows = result["candidates"][:5] if result["status"] == "ambiguous" else [result]
+    vehicles = tuple(VehicleChoice(
+        row.get("vehicle_id") or row["vehicle"], lookup.mode, row.get("premium", False),
+    ) for row in rows)
+    return LookupReply(text, vehicles)
